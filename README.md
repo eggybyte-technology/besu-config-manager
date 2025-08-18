@@ -1,580 +1,250 @@
 # Besu Config Generator
 
-A comprehensive configuration generator for Hyperledger Besu blockchain nodes that supports both Kubernetes and standalone deployment modes. This tool generates genesis configurations, node configurations, cryptographic keys, and manages network topology for Besu blockchain networks.
+A comprehensive configuration generator for Hyperledger Besu blockchain networks supporting QBFT, IBFT2, and Clique consensus mechanisms with zero-gas private network capabilities.
 
-## Features
+## 🏗️ Architecture Overview
 
-- 🔧 **Multiple Deployment Modes**: Kubernetes, Standalone, and Simulation modes
-- 🌐 **Consensus Support**: QBFT, IBFT2, and Clique consensus mechanisms  
-- 🔑 **Key Management**: Automatic generation of cryptographic keys and addresses
-- 📊 **Node Types**: Bootnode, Validator, Member, and RPC node configurations
-- 🐳 **Docker Support**: Full containerization with multi-architecture builds
-- 🔄 **Network Scaling**: Dynamic node scaling and management
-- 📋 **Configuration Formats**: JSON and TOML output formats
-- 🛡️ **Environment Variables**: Comprehensive configuration via environment variables
-- 🎯 **Development Tools**: Built-in debug endpoints and simulation mode
-
-## Quick Start
-
-### 1. Build the Project
-
-```bash
-# Build for current platform
-./scripts/build.sh
-
-# Build Docker image
-./scripts/build-image.sh
-
-# Clean up artifacts
-./scripts/clean.sh
+```
+┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
+│   HTTP API      │    │  Configuration  │    │   Storage       │
+│                 │    │   Generator     │    │   Backend       │
+│ • REST endpoints│───▶│                 │───▶│                 │
+│ • JSON requests │    │ • Genesis gen   │    │ • Kubernetes    │
+│ • Validation    │    │ • Key creation  │    │ • Filesystem    │
+│                 │    │ • Node configs  │    │ • Mock (dev)    │
+└─────────────────┘    └─────────────────┘    └─────────────────┘
+         │                       │                       │
+         │                       │                       │
+         ▼                       ▼                       ▼
+┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
+│    Crypto       │    │   Consensus     │    │    Network      │
+│   Operations    │    │  Algorithms     │    │   Topology      │
+│                 │    │                 │    │                 │
+│ • ECDSA keys    │    │ • QBFT config   │    │ • Bootnodes     │
+│ • Address gen   │    │ • IBFT2 setup   │    │ • Validators    │
+│ • Enode URLs    │    │ • Clique params │    │ • Members/RPC   │
+└─────────────────┘    └─────────────────┘    └─────────────────┘
 ```
 
-### 2. Run in Standalone Mode (Recommended for Development)
+## 🔧 Core Algorithms & Processes
 
+### 1. **Cryptographic Key Generation**
+- **Algorithm**: ECDSA with secp256k1 curve
+- **Process**: 
+  - Generate 256-bit private key using crypto/rand
+  - Derive public key via elliptic curve multiplication
+  - Create Ethereum address from public key hash (Keccak256)
+  - Format as enode:// URL for P2P discovery
+
+### 2. **Consensus Configuration**
+- **QBFT (Recommended)**: Byzantine Fault Tolerant with instant finality
+  - Block period: 2s (configurable)
+  - Epoch length: 30000 blocks
+  - Request timeout: 10s
+  - Validator set in genesis extra data
+  
+- **IBFT2**: Legacy Istanbul BFT implementation
+- **Clique**: Proof of Authority for Ethereum compatibility
+
+### 3. **Genesis Block Generation**
+- **Zero-Gas Network**: BaseFeePerGas = 0x0, London fork enabled
+- **Allocation Strategy**: Pre-funded development accounts
+- **Gas Limits**: Maximum for private networks (0x1fffffffffffff)
+- **Extra Data**: Consensus-specific validator encoding
+
+### 4. **Network Topology Management**
+- **Bootnode Discovery**: Static node registration for network entry
+- **Validator Set**: Byzantine fault tolerant node selection  
+- **Member Nodes**: Transaction processing without validation rights
+- **RPC Nodes**: External API access points with enhanced APIs
+
+## 🚀 Quick Start
+
+### Option 1: Docker Deployment (Recommended)
 ```bash
-# Using built binary
-export RUN_MODE=standalone
-export OUTPUT_DIR=./output
-./archives/besu-config-generator-local
+# Build and deploy with volume mounts
+./scripts/build-image.sh --push
+./scripts/deploy-docker.sh --mode standalone --detached
 
-# Using Docker
-./scripts/deploy-docker.sh --local --mode standalone
-
-# Using Docker with pre-built image
-./scripts/deploy-docker.sh --mode standalone
-```
-
-### 3. Generate Network Configuration
-
-```bash
-# Health check
-curl http://localhost:8080/health
-
-# Generate genesis configuration
+# Generate a zero-gas QBFT network
 curl -X POST http://localhost:8080/api/v1/genesis \
   -H "Content-Type: application/json" \
-  -d '{
-    "chainId": 1337,
-    "consensus": "qbft",
-    "blockPeriod": 2
-  }'
+  -d '{"chainId": 1337, "consensus": "qbft", "blockPeriod": 2}'
 
-# Generate bootnode configuration
-curl -X POST http://localhost:8080/api/v1/bootnode-config \
+# Create validator nodes
+curl -X POST http://localhost:8080/api/v1/validator-config \
   -H "Content-Type: application/json" \
-  -d '{
-    "nodeName": "bootnode",
-    "count": 2
-  }'
+  -d '{"nodeName": "validator", "count": 4}'
 ```
 
-## Deployment Modes
-
-### 1. Standalone Mode (File System Storage)
-
-Best for development, testing, and debugging. Configurations are saved to local files.
-
-**Environment Variables:**
+### Option 2: Local Binary
 ```bash
-RUN_MODE=standalone
-OUTPUT_DIR=/path/to/output    # Default: /tmp/besu-configs
-GIN_MODE=debug               # Default: release
-PORT=8080                    # Default: 8080
-```
-
-**Usage:**
-```bash
-# Method 1: Local binary
-export RUN_MODE=standalone
-export OUTPUT_DIR=./output
-./archives/besu-config-generator-local
-
-# Method 2: Docker with volume mount
-docker run -p 8080:8080 \
-  -e RUN_MODE=standalone \
-  -e OUTPUT_DIR=/app/output \
-  -v $(pwd)/output:/app/output \
-  eggybyte/besu-config-generator:latest
-
-# Method 3: Deploy script
-./scripts/deploy-docker.sh --mode standalone --output-dir ./output
-```
-
-### 2. Kubernetes Mode (ConfigMap Storage)
-
-Production mode using Kubernetes ConfigMaps for configuration storage.
-
-**Environment Variables:**
-```bash
-RUN_MODE=kubernetes
-NAMESPACE=besu-chain         # Default: default
-KUBECONFIG=/path/to/config   # Optional
-IN_CLUSTER=true              # Default: auto-detect
-```
-
-**Usage:**
-```bash
-# In-cluster deployment
-kubectl apply -f k8s-manifests/
-
-# Local development with kubectl access
-export RUN_MODE=kubernetes
-export NAMESPACE=besu-chain
-./archives/besu-config-generator-local --namespace=besu-chain
-
-# Docker with kubeconfig
-docker run -p 8080:8080 \
-  -e RUN_MODE=kubernetes \
-  -e NAMESPACE=besu-chain \
-  -v ~/.kube/config:/root/.kube/config \
-  eggybyte/besu-config-generator:latest
-```
-
-### 3. Simulation Mode (Mock Storage)
-
-Development mode that simulates Kubernetes behavior without requiring actual Kubernetes access.
-
-**Automatic Fallback:** When `RUN_MODE=kubernetes` but Kubernetes is not accessible, the application automatically falls back to simulation mode.
-
-```bash
-# Forced simulation (kubernetes mode without k8s access)
-export RUN_MODE=kubernetes
-# Don't provide KUBECONFIG or ensure k8s is not accessible
-./archives/besu-config-generator-local
-```
-
-## Build Scripts
-
-### `./scripts/build.sh`
-
-Builds the Go application for multiple platforms and stores binaries in the `archives/` folder.
-
-**Features:**
-- Multi-platform builds (Linux, macOS, Windows)
-- Build information embedding
-- Checksum generation
-- Local development binary
-
-**Usage:**
-```bash
-# Standard build
-./scripts/build.sh
-
-# With custom version
-VERSION=v1.0.0 ./scripts/build.sh
-```
-
-**Output:**
-```
-archives/
-├── besu-config-generator-linux-amd64
-├── besu-config-generator-linux-arm64
-├── besu-config-generator-darwin-amd64
-├── besu-config-generator-darwin-arm64
-├── besu-config-generator-windows-amd64.exe
-├── besu-config-generator-local
-├── build-info.json
-└── *.sha256 files
-```
-
-### `./scripts/build-image.sh`
-
-Builds Docker images with support for multi-architecture builds and registry push.
-
-**Features:**
-- Single and multi-architecture builds
-- Automatic Docker registry push
-- Build argument support
-- Buildx integration
-
-**Usage:**
-```bash
-# Build local image
-./scripts/build-image.sh
-
-# Build and push to registry
-./scripts/build-image.sh --push
-
-# Multi-architecture build and push
-./scripts/build-image.sh --multi-arch --push
-
-# Custom registry
-./scripts/build-image.sh --registry myregistry.io/myorg --push
-
-# No cache build
-./scripts/build-image.sh --no-cache
-```
-
-### `./scripts/deploy-docker.sh`
-
-Deploys the service to Docker for local testing and development.
-
-**Features:**
-- Local binary and Docker image deployment
-- Environment configuration
-- Volume mounting for standalone mode
-- Interactive and detached modes
-
-**Usage:**
-```bash
-# Deploy with default settings
-./scripts/deploy-docker.sh
-
-# Deploy in detached mode with logs
-./scripts/deploy-docker.sh --detached --logs
-
-# Use local binary instead of Docker
-./scripts/deploy-docker.sh --local
-
-# Build image before deploying
-./scripts/deploy-docker.sh --build
-
-# Custom configuration
-./scripts/deploy-docker.sh \
-  --mode standalone \
-  --port 9090 \
-  --output-dir /tmp/besu-output
-
-# Kubernetes simulation mode
-./scripts/deploy-docker.sh --mode kubernetes
-```
-
-### `./scripts/clean.sh`
-
-Cleans up build artifacts, Docker containers, and development files.
-
-**Features:**
-- Selective cleanup options
-- Docker container and image cleanup
-- Go cache cleanup
-- Confirmation prompts
-
-**Usage:**
-```bash
-# Default cleanup (archives, output, containers)
-./scripts/clean.sh
-
-# Clean everything
-./scripts/clean.sh --all
-
-# Clean specific components
-./scripts/clean.sh --archives-only
-./scripts/clean.sh --docker-only
-./scripts/clean.sh --images
-./scripts/clean.sh --cache
-
-# Force cleanup without confirmation
-./scripts/clean.sh --force --all
-```
-
-## API Endpoints
-
-### Core Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Health check and system status |
-| `/info` | GET | Application and configuration information |
-
-### Configuration Generation
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/v1/genesis` | POST | Generate genesis block configuration |
-| `/api/v1/node-keys` | POST | Generate cryptographic keys for a node |
-| `/api/v1/bootnode-config` | POST | Generate bootnode configurations |
-| `/api/v1/validator-config` | POST | Generate validator node configurations |
-| `/api/v1/member-config` | POST | Generate member node configurations |
-| `/api/v1/rpc-config` | POST | Generate RPC node configurations |
-| `/api/v1/scale-nodes` | POST | Scale existing node types |
-| `/api/v1/network-info` | GET | Get current network topology |
-
-### Debug Endpoints (Debug Mode Only)
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/debug/config` | GET | View current configuration |
-| `/debug/storage` | GET | View storage backend information |
-
-## Configuration Examples
-
-### Genesis Configuration
-
-```json
-{
-  "chainId": 1337,
-  "consensus": "qbft",
-  "blockPeriod": 2,
-  "initialValidators": [],
-  "alloc": {
-    "0x1234...": "1000000000000000000000"
-  }
-}
-```
-
-### Bootnode Configuration
-
-```json
-{
-  "nodeName": "bootnode",
-  "count": 2
-}
-```
-
-### Validator Configuration
-
-```json
-{
-  "nodeName": "validator",
-  "count": 4,
-  "bootnodes": [
-    "enode://abc123...@bootnode-0:30303",
-    "enode://def456...@bootnode-1:30303"
-  ]
-}
-```
-
-## Environment Variables Reference
-
-| Variable | Description | Default | Examples |
-|----------|-------------|---------|----------|
-| `RUN_MODE` | Application mode | `kubernetes` | `standalone`, `kubernetes`, `debug` |
-| `OUTPUT_DIR` | Output directory (standalone) | `/tmp/besu-configs` | `./output`, `/app/data` |
-| `NAMESPACE` | Kubernetes namespace | `default` | `besu-chain`, `blockchain` |
-| `PORT` | HTTP server port | `8080` | `9090`, `3000` |
-| `GIN_MODE` | Web framework mode | `release` | `debug`, `test` |
-| `KUBECONFIG` | Kubeconfig file path | (auto-detect) | `~/.kube/config` |
-| `IN_CLUSTER` | Running in K8s cluster | (auto-detect) | `true`, `false` |
-
-### Environment Variable Aliases
-
-The application supports multiple aliases for flexibility:
-
-- **RUN_MODE**: `standalone`, `debug`, `local`, `filesystem` → `standalone`
-- **RUN_MODE**: `kubernetes`, `k8s`, `cluster` → `kubernetes`
-
-## Output Structure
-
-### Standalone Mode Output
-
-```
-output/
-├── genesis.json                    # Genesis block configuration
-├── bootnodes.json                  # Bootnode list (JSON)
-├── bootnodes.txt                   # Bootnode list (comma-separated)
-├── network.json                    # Network topology information
-└── nodes/                          # Node configurations
-    ├── bootnode-bootnode-0/
-    │   ├── node.json              # Complete node information
-    │   ├── config.toml            # Besu configuration (TOML)
-    │   ├── config.json            # Besu configuration (JSON)
-    │   ├── private-key            # Node private key
-    │   ├── public-key             # Node public key
-    │   ├── address                # Node address
-    │   └── enode                  # Node enode URL
-    ├── validator-validator-0/
-    └── ...
-```
-
-### Kubernetes Mode Output
-
-Configurations are stored in ConfigMaps:
-
-- `besu-genesis` - Genesis configuration
-- `besu-bootnodes` - Bootnode information
-- `besu-network-info` - Network topology
-- `besu-{nodeType}-{nodeName}` - Individual node configurations
-
-## Development
-
-### Prerequisites
-
-- Go 1.21+ 
-- Docker (for containerized development)
-- kubectl (for Kubernetes deployment)
-
-### Local Development Setup
-
-```bash
-# Clone the repository
-git clone <repository-url>
-cd besu-config-generator
-
-# Install dependencies
-go mod download
-
-# Build the project
-./scripts/build.sh
+# Build for current platform
+./scripts/build-binary.sh
 
 # Run in standalone mode
 export RUN_MODE=standalone
-export GIN_MODE=debug
-export OUTPUT_DIR=./output
+export OUTPUT_DIR=./local-output
 ./archives/besu-config-generator-local
-
-# Or use the deploy script
-./scripts/deploy-docker.sh --local --mode standalone
 ```
 
-### Testing
+## 📋 Configuration Modes
+
+### 🔹 Standalone Mode (Development)
+- **Storage**: Local filesystem
+- **Use Case**: Development, testing, CI/CD
+- **Output**: Files in configurable directory
+- **Benefits**: No external dependencies, full control
+
+### 🔹 Kubernetes Mode (Production)
+- **Storage**: ConfigMaps and Secrets
+- **Use Case**: Production deployments
+- **Output**: K8s resources for node deployment
+- **Benefits**: Cloud-native, scalable, persistent
+
+### 🔹 Simulation Mode (Debug)
+- **Storage**: In-memory mock
+- **Use Case**: Testing without K8s cluster
+- **Output**: Logged operations
+- **Benefits**: No setup required, fast iteration
+
+## 🌐 API Endpoints
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/health` | GET | System health and status |
+| `/api/v1/genesis` | POST | Generate genesis configuration |
+| `/api/v1/bootnode-config` | POST | Create bootnode configurations |
+| `/api/v1/validator-config` | POST | Generate validator nodes |
+| `/api/v1/member-config` | POST | Create member nodes |
+| `/api/v1/rpc-config` | POST | Setup RPC nodes |
+| `/api/v1/network-info` | GET | Network topology overview |
+| `/api/v1/scale-nodes` | POST | Scale existing node types |
+
+## ⚙️ Environment Variables
+
+### Core Configuration
+```bash
+# Application mode
+RUN_MODE=standalone|kubernetes|debug
+
+# Network defaults
+BESU_DEFAULT_CHAIN_ID=1337
+BESU_DEFAULT_CONSENSUS=qbft
+BESU_DEFAULT_BLOCK_PERIOD=2
+
+# Zero-gas network settings
+BESU_ENABLE_ZERO_GAS_PRICE=true
+BESU_DEFAULT_MIN_GAS_PRICE=0
+
+# Node networking
+BESU_DEFAULT_P2P_PORT=30303
+BESU_DEFAULT_RPC_HTTP_PORT=8545
+BESU_ENABLE_DISCOVERY=true
+```
+
+### Development Settings
+```bash
+# Enable development features
+BESU_ENABLE_DEV_ACCOUNTS=true
+BESU_DEFAULT_DEV_BALANCE=0x200000000000000000000000000000000000000000000000000000000000000
+
+# Output configuration
+OUTPUT_DIR=./local-output
+GIN_MODE=debug
+```
+
+## 📁 Output Structure
+
+```
+local-output/
+├── genesis.json              # Genesis block configuration
+├── bootnodes.json            # Bootnode enode URLs
+├── network.json              # Complete network topology
+└── nodes/
+    ├── bootnode-bootnode-0/
+    │   ├── config.toml       # Besu configuration
+    │   ├── private-key       # Node private key
+    │   └── enode             # P2P discovery URL
+    ├── validator-validator-0/
+    └── member-member-0/
+```
+
+## 🔒 Zero-Gas Private Network Features
+
+- **Free Transactions**: No gas fees for development
+- **Instant Finality**: QBFT consensus with 2-second blocks
+- **Pre-funded Accounts**: Multiple development accounts with large balances
+- **Full API Access**: Complete Ethereum JSON-RPC compatibility
+- **Private Discovery**: Closed network with controlled node access
+
+## 🛠️ Build & Deploy Scripts
+
+### Binary Building
+```bash
+# Multi-platform binary builds
+./scripts/build-binary.sh --platforms linux/amd64,darwin/arm64
+
+# Skip tests for faster builds
+./scripts/build-binary.sh --skip-tests
+```
+
+### Docker Images
+```bash
+# Multi-architecture images (linux/amd64, linux/arm64)
+./scripts/build-image.sh --push
+
+# Single architecture build
+./scripts/build-image.sh --single-arch
+```
+
+### Deployment
+```bash
+# Full Docker deployment with volumes
+./scripts/deploy-docker.sh --detached --logs
+
+# Local binary with custom output
+./scripts/deploy-docker.sh --local --output-dir ./custom-output
+```
+
+## 📚 Documentation
+
+- **[API Documentation](./docs/api.md)** - Complete API reference
+- **[Implementation Guide](./docs/implementation.md)** - Technical details
+- **[Deployment Guide](./docs/deployment.md)** - Production setup
+- **[Configuration Reference](./docs/configuration.md)** - All options
+
+## 🎯 Use Cases
+
+1. **Development Networks**: Rapid blockchain prototyping
+2. **CI/CD Testing**: Automated blockchain testing pipelines  
+3. **Private Consortiums**: Enterprise blockchain networks
+4. **Educational Environments**: Blockchain learning and experimentation
+5. **Production Deployment**: Scalable private network infrastructure
+
+## 🔄 Workflow Example
 
 ```bash
-# Run unit tests
-go test ./...
-
-# Run with coverage
-go test -cover ./...
-
-# Build and test Docker image
-./scripts/build-image.sh
-./scripts/deploy-docker.sh --build
-
-# Test health endpoint
-curl http://localhost:8080/health
-
-# Test configuration generation
-curl -X POST http://localhost:8080/api/v1/genesis \
-  -H "Content-Type: application/json" \
+# 1. Generate network genesis
+curl -X POST localhost:8080/api/v1/genesis \
   -d '{"chainId": 1337, "consensus": "qbft"}'
+
+# 2. Create bootnodes for discovery
+curl -X POST localhost:8080/api/v1/bootnode-config \
+  -d '{"nodeName": "bootnode", "count": 2}'
+
+# 3. Add validators for consensus
+curl -X POST localhost:8080/api/v1/validator-config \
+  -d '{"nodeName": "validator", "count": 4}'
+
+# 4. Deploy member nodes
+curl -X POST localhost:8080/api/v1/member-config \
+  -d '{"nodeName": "member", "count": 2}'
+
+# 5. Check network status
+curl localhost:8080/api/v1/network-info
 ```
 
-### Debug Mode
+## 📄 License
 
-Enable debug mode for additional endpoints and verbose logging:
-
-```bash
-export GIN_MODE=debug
-export RUN_MODE=debug  # Alias for standalone
-
-# Access debug endpoints
-curl http://localhost:8080/debug/config
-curl http://localhost:8080/debug/storage
-```
-
-## Production Deployment
-
-### Kubernetes Deployment
-
-1. **Create namespace:**
-   ```bash
-   kubectl create namespace besu-chain
-   ```
-
-2. **Deploy the application:**
-   ```bash
-   kubectl apply -f k8s-manifests/ -n besu-chain
-   ```
-
-3. **Verify deployment:**
-   ```bash
-   kubectl get pods -n besu-chain
-   kubectl logs deployment/besu-config-generator -n besu-chain
-   ```
-
-### Docker Compose
-
-```yaml
-version: '3.8'
-services:
-  besu-config-generator:
-    image: eggybyte/besu-config-generator:latest
-    ports:
-      - "8080:8080"
-    environment:
-      - RUN_MODE=standalone
-      - OUTPUT_DIR=/app/output
-      - GIN_MODE=release
-    volumes:
-      - ./output:/app/output
-    restart: unless-stopped
-```
-
-## Troubleshooting
-
-### Common Issues
-
-1. **Kubernetes connection fails:**
-   ```bash
-   # Solution: Use standalone mode
-   export RUN_MODE=standalone
-   ```
-
-2. **Permission denied on output directory:**
-   ```bash
-   # Solution: Check directory permissions
-   chmod 755 /path/to/output
-   ```
-
-3. **Docker build fails:**
-   ```bash
-   # Solution: Clean Docker cache
-   docker system prune -f
-   ./scripts/build-image.sh --no-cache
-   ```
-
-4. **Port already in use:**
-   ```bash
-   # Solution: Use different port
-   export PORT=9090
-   ./scripts/deploy-docker.sh --port 9090
-   ```
-
-### Debug Information
-
-```bash
-# Check configuration
-curl http://localhost:8080/debug/config
-
-# Check storage backend
-curl http://localhost:8080/debug/storage
-
-# View application logs
-docker logs besu-config-generator-test
-
-# Check built artifacts
-ls -la archives/
-```
-
-## Security Considerations
-
-- Private keys are generated automatically and should be handled securely
-- In production, use Kubernetes secrets for sensitive data
-- Configure proper network security and access controls
-- Consider using HTTPS in production environments
-- Restrict debug endpoints in production
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests for new functionality
-5. Run the test suite: `go test ./...`
-6. Build and test Docker image: `./scripts/build-image.sh`
-7. Submit a pull request
-
-## License
-
-This project is licensed under the MIT License. See the LICENSE file for details.
-
-## Support
-
-For issues and questions:
-
-1. Check the troubleshooting section
-2. Review the debug endpoints
-3. Check application logs
-4. Open an issue on GitHub
-
-## Changelog
-
-### Latest Features
-
-- ✅ Enhanced environment variable configuration
-- ✅ Comprehensive build and deployment scripts
-- ✅ Mock storage for Kubernetes simulation
-- ✅ Multi-platform binary builds
-- ✅ Docker multi-architecture support
-- ✅ Debug endpoints and development tools
-- ✅ Automatic fallback mechanisms
-- ✅ Improved error handling and logging 
+MIT License - see [LICENSE](LICENSE) for details. 

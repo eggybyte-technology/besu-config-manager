@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Docker Deployment Script for Besu Config Generator Testing
-# This script deploys the service to Docker for local testing and development
+# This script deploys the service to Docker for local testing and development with volume mounts
 
 set -e
 
@@ -21,7 +21,7 @@ IMAGE_NAME="${REGISTRY}/${PROJECT_NAME}:${VERSION}"
 
 # Default configuration
 RUN_MODE=${RUN_MODE:-"standalone"}
-OUTPUT_DIR=${OUTPUT_DIR:-"./output"}
+OUTPUT_DIR=${OUTPUT_DIR:-"./local-output"}
 PORT=${PORT:-"8080"}
 GIN_MODE=${GIN_MODE:-"debug"}
 
@@ -35,6 +35,8 @@ BUILD_FIRST=false
 USE_LOCAL_BINARY=false
 REMOVE_EXISTING=true
 SHOW_LOGS=false
+MOUNT_VOLUMES=true
+CUSTOM_IMAGE=""
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -58,6 +60,10 @@ while [[ $# -gt 0 ]]; do
             SHOW_LOGS=true
             shift
             ;;
+        --no-volumes)
+            MOUNT_VOLUMES=false
+            shift
+            ;;
         --mode)
             RUN_MODE="$2"
             shift 2
@@ -71,11 +77,13 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         --image)
-            IMAGE_NAME="$2"
+            CUSTOM_IMAGE="$2"
             shift 2
             ;;
         --help)
             echo "Usage: $0 [OPTIONS]"
+            echo ""
+            echo "Docker deployment script for Besu Config Generator testing"
             echo ""
             echo "Options:"
             echo "  --detached, -d          Run container in detached mode"
@@ -83,26 +91,32 @@ while [[ $# -gt 0 ]]; do
             echo "  --local                 Use local binary instead of Docker image"
             echo "  --keep-existing         Don't remove existing container"
             echo "  --logs                  Show container logs after deployment"
+            echo "  --no-volumes            Don't mount local volumes"
             echo "  --mode MODE             Set run mode (standalone|kubernetes) [default: standalone]"
             echo "  --port PORT             Set HTTP port [default: 8080]"
-            echo "  --output-dir DIR        Set output directory [default: ./output]"
+            echo "  --output-dir DIR        Set output directory [default: ./local-output]"
             echo "  --image IMAGE           Use custom Docker image [default: eggybyte/besu-config-generator:latest]"
             echo "  --help                  Show this help message"
             echo ""
             echo "Environment Variables:"
             echo "  RUN_MODE                Application run mode (default: standalone)"
-            echo "  OUTPUT_DIR              Output directory (default: ./output)"
+            echo "  OUTPUT_DIR              Output directory (default: ./local-output)"
             echo "  PORT                    HTTP port (default: 8080)"
             echo "  GIN_MODE                Gin framework mode (default: debug)"
             echo "  REGISTRY                Docker registry (default: eggybyte)"
             echo "  VERSION                 Image version (default: latest)"
             echo ""
+            echo "Volume Mounts (when --no-volumes not used):"
+            echo "  - Local output directory mounted to /app/output"
+            echo "  - Project root mounted to /app/source (read-only) for development"
+            echo ""
             echo "Examples:"
-            echo "  $0                                  # Deploy in standalone mode"
+            echo "  $0                                  # Deploy in standalone mode with volume mounts"
             echo "  $0 --detached --logs              # Deploy detached and show logs"
             echo "  $0 --build --mode kubernetes      # Build and deploy in kubernetes simulation mode"
             echo "  $0 --local                        # Use local binary instead of Docker"
             echo "  $0 --port 9090 --output-dir /tmp  # Custom port and output directory"
+            echo "  $0 --no-volumes                   # Deploy without volume mounts"
             exit 0
             ;;
         *)
@@ -113,6 +127,11 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Use custom image if provided
+if [ -n "$CUSTOM_IMAGE" ]; then
+    IMAGE_NAME="$CUSTOM_IMAGE"
+fi
+
 echo -e "${BLUE}=== Docker Deployment Script ===${NC}"
 echo -e "${BLUE}Project: ${NC}$PROJECT_NAME"
 echo -e "${BLUE}Container Name: ${NC}$CONTAINER_NAME"
@@ -120,6 +139,7 @@ echo -e "${BLUE}Image: ${NC}$IMAGE_NAME"
 echo -e "${BLUE}Run Mode: ${NC}$RUN_MODE"
 echo -e "${BLUE}Port: ${NC}$PORT"
 echo -e "${BLUE}Output Directory: ${NC}$OUTPUT_DIR"
+echo -e "${BLUE}Mount Volumes: ${NC}$MOUNT_VOLUMES"
 echo -e "${BLUE}Detached: ${NC}$DETACHED"
 echo -e "${BLUE}Use Local Binary: ${NC}$USE_LOCAL_BINARY"
 echo ""
@@ -138,6 +158,30 @@ cleanup_existing() {
     fi
 }
 
+# Function to prepare local directories
+prepare_local_directories() {
+    # Convert relative paths to absolute paths
+    if [ "$OUTPUT_DIR" != "${OUTPUT_DIR#/}" ]; then
+        # Already absolute path
+        OUTPUT_DIR_ABSOLUTE="$OUTPUT_DIR"
+    else
+        # Relative path, make it absolute
+        OUTPUT_DIR_ABSOLUTE="$(cd "$(dirname "$OUTPUT_DIR")" 2>/dev/null && pwd)/$(basename "$OUTPUT_DIR")" || \
+                             "$PROJECT_ROOT/$OUTPUT_DIR"
+    fi
+    
+    echo -e "${YELLOW}Preparing local directories...${NC}"
+    echo -e "${BLUE}  Output directory: ${NC}$OUTPUT_DIR_ABSOLUTE"
+    
+    # Create output directory
+    mkdir -p "$OUTPUT_DIR_ABSOLUTE"
+    
+    # Set appropriate permissions
+    chmod 755 "$OUTPUT_DIR_ABSOLUTE"
+    
+    echo -e "${GREEN}✓ Local directories prepared${NC}"
+}
+
 # Function to deploy using local binary
 deploy_local() {
     echo -e "${YELLOW}Deploying using local binary...${NC}"
@@ -150,26 +194,56 @@ deploy_local() {
     
     if [ ! -f "$LOCAL_BINARY" ]; then
         echo -e "${RED}✗ Local binary not found at: $LOCAL_BINARY${NC}"
-        echo -e "${YELLOW}Run the build script first: ./scripts/build.sh${NC}"
+        echo -e "${YELLOW}Run the build script first: ./scripts/build-binary.sh${NC}"
         exit 1
     fi
     
-    # Ensure output directory exists
-    mkdir -p "$OUTPUT_DIR"
+    # Prepare directories
+    prepare_local_directories
     
     # Set environment variables and run
     export RUN_MODE="$RUN_MODE"
-    export OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"  # Convert to absolute path
+    export OUTPUT_DIR="$OUTPUT_DIR_ABSOLUTE"
     export GIN_MODE="$GIN_MODE"
     
     echo -e "${GREEN}Starting local binary with configuration:${NC}"
     echo -e "${BLUE}  RUN_MODE: ${NC}$RUN_MODE"
-    echo -e "${BLUE}  OUTPUT_DIR: ${NC}$OUTPUT_DIR"
+    echo -e "${BLUE}  OUTPUT_DIR: ${NC}$OUTPUT_DIR_ABSOLUTE"
     echo -e "${BLUE}  GIN_MODE: ${NC}$GIN_MODE"
     echo -e "${BLUE}  PORT: ${NC}$PORT"
     echo ""
     
-    "$LOCAL_BINARY" --port="$PORT"
+    # Start the binary in background for health check
+    "$LOCAL_BINARY" --port="$PORT" &
+    LOCAL_PID=$!
+    
+    # Wait for service to become healthy
+    echo -e "${YELLOW}Waiting for service to become ready...${NC}"
+    
+    for i in {1..30}; do
+        if kill -0 $LOCAL_PID 2>/dev/null; then
+            # Process is running, check if service is responding
+            if curl -s -f "http://localhost:${PORT}/health" >/dev/null 2>&1; then
+                echo -e "${GREEN}✓ Service is running and healthy${NC}"
+                break
+            else
+                echo -n "."
+                sleep 2
+            fi
+        else
+            echo -e "${RED}✗ Process exited unexpectedly${NC}"
+            return 1
+        fi
+        
+        if [ $i -eq 30 ]; then
+            echo -e "${RED}✗ Service failed to become healthy within 60 seconds${NC}"
+            kill $LOCAL_PID 2>/dev/null || true
+            return 1
+        fi
+    done
+    
+    # Keep the process running in foreground
+    wait $LOCAL_PID
 }
 
 # Function to deploy using Docker
@@ -188,18 +262,27 @@ deploy_docker() {
     
     # Check if image exists
     if ! docker image inspect "$IMAGE_NAME" >/dev/null 2>&1; then
-        echo -e "${RED}✗ Docker image not found: $IMAGE_NAME${NC}"
-        echo -e "${YELLOW}Build the image first with: ./scripts/build-image.sh${NC}"
-        echo -e "${YELLOW}Or use --build flag to build automatically${NC}"
-        exit 1
+        echo -e "${YELLOW}Docker image not found: $IMAGE_NAME${NC}"
+        echo -e "${YELLOW}Attempting to pull from registry...${NC}"
+        
+        # Try to pull the image
+        if docker pull "$IMAGE_NAME" >/dev/null 2>&1; then
+            echo -e "${GREEN}✓ Successfully pulled image from registry${NC}"
+        else
+            echo -e "${RED}✗ Failed to pull image from registry${NC}"
+            echo -e "${YELLOW}Build the image first with: ./scripts/build-image.sh${NC}"
+            echo -e "${YELLOW}Or use --build flag to build automatically${NC}"
+            exit 1
+        fi
     fi
     
     # Cleanup existing container
     cleanup_existing
     
-    # Create output directory
-    OUTPUT_DIR_ABSOLUTE="$(cd "$(dirname "$OUTPUT_DIR")" && pwd)/$(basename "$OUTPUT_DIR")"
-    mkdir -p "$OUTPUT_DIR_ABSOLUTE"
+    # Prepare local directories if mounting volumes
+    if [ "$MOUNT_VOLUMES" = true ]; then
+        prepare_local_directories
+    fi
     
     # Prepare Docker run command
     DOCKER_CMD="docker run"
@@ -215,9 +298,23 @@ deploy_docker() {
     DOCKER_CMD="$DOCKER_CMD -e GIN_MODE=$GIN_MODE"
     DOCKER_CMD="$DOCKER_CMD -e OUTPUT_DIR=/app/output"
     
-    # Volume mounts for standalone mode
-    if [ "$RUN_MODE" = "standalone" ]; then
-        DOCKER_CMD="$DOCKER_CMD -v ${OUTPUT_DIR_ABSOLUTE}:/app/output"
+    # Volume mounts if enabled
+    if [ "$MOUNT_VOLUMES" = true ]; then
+        echo -e "${BLUE}Volume mounts enabled:${NC}"
+        echo -e "${BLUE}  Host output: ${NC}$OUTPUT_DIR_ABSOLUTE"
+        echo -e "${BLUE}  Container output: ${NC}/app/output"
+        
+        # Mount output directory for standalone mode
+        if [ "$RUN_MODE" = "standalone" ]; then
+            DOCKER_CMD="$DOCKER_CMD -v ${OUTPUT_DIR_ABSOLUTE}:/app/output"
+            echo -e "${BLUE}  ✓ Output directory mounted${NC}"
+        fi
+        
+        # Mount project source for development (read-only)
+        DOCKER_CMD="$DOCKER_CMD -v ${PROJECT_ROOT}:/app/source:ro"
+        echo -e "${BLUE}  ✓ Project source mounted (read-only)${NC}"
+    else
+        echo -e "${BLUE}Volume mounts disabled${NC}"
     fi
     
     # Run mode
@@ -244,17 +341,31 @@ deploy_docker() {
             echo -e "${YELLOW}View logs: ${NC}docker logs -f $CONTAINER_NAME"
             echo -e "${YELLOW}Stop container: ${NC}docker stop $CONTAINER_NAME"
             
-            # Wait a moment for container to start
-            sleep 2
+            # Wait for container to start and become healthy
+            echo -e "${YELLOW}Waiting for container to become ready...${NC}"
             
-            # Check if container is still running
-            if docker ps --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
-                echo -e "${GREEN}✓ Container is running successfully${NC}"
-            else
-                echo -e "${RED}✗ Container failed to start${NC}"
-                echo -e "${YELLOW}Check logs: ${NC}docker logs $CONTAINER_NAME"
-                return 1
-            fi
+            for i in {1..30}; do
+                if docker ps --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
+                    # Container is running, check if service is responding
+                    if curl -s -f "http://localhost:${PORT}/health" >/dev/null 2>&1; then
+                        echo -e "${GREEN}✓ Container is running and service is healthy${NC}"
+                        break
+                    else
+                        echo -n "."
+                        sleep 2
+                    fi
+                else
+                    echo -e "${RED}✗ Container failed to start or exited${NC}"
+                    echo -e "${YELLOW}Check logs: ${NC}docker logs $CONTAINER_NAME"
+                    return 1
+                fi
+                
+                if [ $i -eq 30 ]; then
+                    echo -e "${RED}✗ Service failed to become healthy within 60 seconds${NC}"
+                    echo -e "${YELLOW}Check logs: ${NC}docker logs $CONTAINER_NAME"
+                    return 1
+                fi
+            done
         fi
     else
         echo -e "${RED}✗ Failed to start container${NC}"
@@ -290,8 +401,13 @@ show_service_info() {
     echo -e "    -d '{\"chainId\": 1337, \"consensus\": \"qbft\", \"blockPeriod\": 2}'"
     echo ""
     
-    if [ "$RUN_MODE" = "standalone" ]; then
-        echo -e "${YELLOW}Output files will be saved to: ${NC}$OUTPUT_DIR"
+    if [ "$RUN_MODE" = "standalone" ] && [ "$MOUNT_VOLUMES" = true ]; then
+        echo -e "${YELLOW}Output files location:${NC}"
+        echo -e "  Host: $OUTPUT_DIR_ABSOLUTE"
+        echo -e "  Container: /app/output"
+    elif [ "$RUN_MODE" = "standalone" ]; then
+        echo -e "${YELLOW}Output files saved inside container${NC}"
+        echo -e "${YELLOW}Use volume mounts to persist data${NC}"
     else
         echo -e "${YELLOW}Kubernetes simulation mode: Configurations will be mocked${NC}"
     fi
@@ -301,6 +417,7 @@ show_service_info() {
 if [ "$USE_LOCAL_BINARY" = false ]; then
     if ! docker info >/dev/null 2>&1; then
         echo -e "${RED}✗ Docker is not running or not accessible${NC}"
+        echo -e "${YELLOW}Please start Docker or use --local flag${NC}"
         exit 1
     fi
 fi

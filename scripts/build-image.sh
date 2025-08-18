@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Docker Image Build and Push Script for Besu Config Generator
-# This script builds Docker images for multiple architectures and pushes to registry
+# This script builds Docker images for multiple architectures (linux/amd64, linux/arm64) and pushes to registry
 
 set -e
 
@@ -14,9 +14,11 @@ NC='\033[0m' # No Color
 
 # Configuration
 PROJECT_NAME="besu-config-generator"
-REGISTRY=${REGISTRY:-"eggybyte"}  # Default registry, can be overridden
+REGISTRY=${REGISTRY:-"eggybyte"}
 VERSION=${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo "dev")}
 BUILD_TIME=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+GIT_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
+GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
 
 # Get the script directory and project root
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,8 +31,10 @@ TAG_LATEST="${IMAGE_NAME}:latest"
 
 # Parse command line arguments
 PUSH_IMAGE=${PUSH_IMAGE:-false}
-BUILD_MULTIARCH=${BUILD_MULTIARCH:-false}
+BUILD_MULTIARCH=${BUILD_MULTIARCH:-true}
 NO_CACHE=${NO_CACHE:-false}
+PLATFORMS=${PLATFORMS:-"linux/amd64,linux/arm64"}
+BUILDER_NAME="besu-config-generator-builder"
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -38,9 +42,14 @@ while [[ $# -gt 0 ]]; do
             PUSH_IMAGE=true
             shift
             ;;
-        --multi-arch)
-            BUILD_MULTIARCH=true
+        --single-arch)
+            BUILD_MULTIARCH=false
+            PLATFORMS="linux/amd64"
             shift
+            ;;
+        --platforms)
+            PLATFORMS="$2"
+            shift 2
             ;;
         --no-cache)
             NO_CACHE=true
@@ -58,29 +67,40 @@ while [[ $# -gt 0 ]]; do
             TAG_VERSION="${IMAGE_NAME}:${VERSION}"
             shift 2
             ;;
+        --builder)
+            BUILDER_NAME="$2"
+            shift 2
+            ;;
         --help)
             echo "Usage: $0 [OPTIONS]"
             echo ""
+            echo "Docker image build script for Besu Config Generator"
+            echo ""
             echo "Options:"
-            echo "  --push              Push images to registry after building"
-            echo "  --multi-arch        Build multi-architecture images (linux/amd64,linux/arm64)"
-            echo "  --no-cache          Build without using Docker cache"
-            echo "  --registry REGISTRY Set Docker registry (default: eggybyte)"
-            echo "  --version VERSION   Set image version tag (default: git describe)"
-            echo "  --help              Show this help message"
+            echo "  --push                  Push images to registry after building"
+            echo "  --single-arch           Build single architecture image (linux/amd64 only)"
+            echo "  --platforms PLATFORMS   Comma-separated list of platforms (default: linux/amd64,linux/arm64)"
+            echo "  --no-cache              Build without using Docker cache"
+            echo "  --registry REGISTRY     Set Docker registry (default: eggybyte)"
+            echo "  --version VERSION       Set image version tag (default: git describe)"
+            echo "  --builder BUILDER       Set buildx builder name (default: besu-config-generator-builder)"
+            echo "  --help                  Show this help message"
             echo ""
             echo "Environment Variables:"
-            echo "  REGISTRY            Docker registry name (default: eggybyte)"
-            echo "  VERSION             Image version (default: git describe)"
-            echo "  PUSH_IMAGE          Push after build (default: false)"
-            echo "  BUILD_MULTIARCH     Build multi-arch (default: false)"
-            echo "  NO_CACHE            No cache build (default: false)"
+            echo "  REGISTRY                Docker registry name (default: eggybyte)"
+            echo "  VERSION                 Image version (default: git describe)"
+            echo "  PUSH_IMAGE             Push after build (default: false)"
+            echo "  BUILD_MULTIARCH        Build multi-arch (default: true)"
+            echo "  NO_CACHE               No cache build (default: false)"
+            echo "  PLATFORMS              Build platforms (default: linux/amd64,linux/arm64)"
             echo ""
             echo "Examples:"
-            echo "  $0                                    # Build local image"
-            echo "  $0 --push                           # Build and push to registry"
-            echo "  $0 --multi-arch --push              # Build multi-arch and push"
-            echo "  $0 --registry myregistry.io/myorg   # Use custom registry"
+            echo "  $0                                          # Build multi-arch images locally"
+            echo "  $0 --push                                   # Build and push to registry"
+            echo "  $0 --single-arch                           # Build single arch (amd64) only"
+            echo "  $0 --platforms linux/amd64,linux/arm64     # Custom platforms"
+            echo "  $0 --registry myregistry.io/myorg --push   # Use custom registry"
+            echo "  $0 --no-cache --push                       # No cache build and push"
             exit 0
             ;;
         *)
@@ -96,10 +116,13 @@ echo -e "${BLUE}Project: ${NC}$PROJECT_NAME"
 echo -e "${BLUE}Registry: ${NC}$REGISTRY"
 echo -e "${BLUE}Version: ${NC}$VERSION"
 echo -e "${BLUE}Build Time: ${NC}$BUILD_TIME"
+echo -e "${BLUE}Git Commit: ${NC}$GIT_COMMIT"
+echo -e "${BLUE}Git Branch: ${NC}$GIT_BRANCH"
 echo -e "${BLUE}Project Root: ${NC}$PROJECT_ROOT"
 echo -e "${BLUE}Image Tags: ${NC}$TAG_VERSION, $TAG_LATEST"
-echo -e "${BLUE}Push to Registry: ${NC}$PUSH_IMAGE"
+echo -e "${BLUE}Platforms: ${NC}$PLATFORMS"
 echo -e "${BLUE}Multi-Architecture: ${NC}$BUILD_MULTIARCH"
+echo -e "${BLUE}Push to Registry: ${NC}$PUSH_IMAGE"
 echo -e "${BLUE}No Cache: ${NC}$NO_CACHE"
 echo ""
 
@@ -109,11 +132,15 @@ cd "$PROJECT_ROOT"
 # Check if Docker is running
 if ! docker info >/dev/null 2>&1; then
     echo -e "${RED}✗ Docker is not running or not accessible${NC}"
+    echo -e "${YELLOW}Please start Docker and try again${NC}"
     exit 1
 fi
 
-# Build arguments
-BUILD_ARGS="--build-arg VERSION=${VERSION} --build-arg BUILD_TIME=${BUILD_TIME}"
+# Build arguments with metadata
+BUILD_ARGS="--build-arg VERSION=${VERSION}"
+BUILD_ARGS="$BUILD_ARGS --build-arg BUILD_TIME=${BUILD_TIME}"
+BUILD_ARGS="$BUILD_ARGS --build-arg GIT_COMMIT=${GIT_COMMIT}"
+BUILD_ARGS="$BUILD_ARGS --build-arg GIT_BRANCH=${GIT_BRANCH}"
 
 if [ "$NO_CACHE" = true ]; then
     BUILD_ARGS="$BUILD_ARGS --no-cache"
@@ -134,7 +161,7 @@ build_single_arch() {
         
         # Show image details
         echo -e "${BLUE}Image details:${NC}"
-        docker images | grep "$PROJECT_NAME" | head -2
+        docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}\t{{.CreatedAt}}" | grep "$PROJECT_NAME" | head -3
         
         if [ "$PUSH_IMAGE" = true ]; then
             echo -e "${YELLOW}Pushing images to registry...${NC}"
@@ -167,23 +194,27 @@ build_multi_arch() {
     
     # Check if buildx is available
     if ! docker buildx version >/dev/null 2>&1; then
-        echo -e "${RED}✗ Docker buildx is not available. Multi-arch builds require buildx.${NC}"
+        echo -e "${RED}✗ Docker buildx is not available${NC}"
+        echo -e "${YELLOW}Multi-arch builds require Docker Buildx${NC}"
+        echo -e "${YELLOW}Please install Docker Buildx or use --single-arch flag${NC}"
         return 1
     fi
     
-    # Create a new builder instance if it doesn't exist
-    BUILDER_NAME="besu-config-generator-builder"
+    # Create or use existing builder instance
     if ! docker buildx ls | grep -q "$BUILDER_NAME"; then
-        echo -e "${YELLOW}Creating buildx builder instance...${NC}"
-        docker buildx create --name "$BUILDER_NAME" --use
-        docker buildx inspect --bootstrap
+        echo -e "${YELLOW}Creating buildx builder instance: $BUILDER_NAME${NC}"
+        docker buildx create --name "$BUILDER_NAME" --use --bootstrap
+        if [ $? -ne 0 ]; then
+            echo -e "${RED}✗ Failed to create buildx builder${NC}"
+            return 1
+        fi
     else
-        echo -e "${YELLOW}Using existing buildx builder instance...${NC}"
+        echo -e "${YELLOW}Using existing buildx builder instance: $BUILDER_NAME${NC}"
         docker buildx use "$BUILDER_NAME"
     fi
     
-    # Build platforms
-    PLATFORMS="linux/amd64,linux/arm64"
+    # Ensure builder is running
+    docker buildx inspect --bootstrap >/dev/null 2>&1
     
     # Prepare buildx command
     BUILDX_CMD="docker buildx build"
@@ -194,8 +225,12 @@ build_multi_arch() {
     
     if [ "$PUSH_IMAGE" = true ]; then
         BUILDX_CMD="$BUILDX_CMD --push"
+        echo -e "${YELLOW}Building and pushing multi-arch images...${NC}"
     else
+        # For local builds, we need to specify output
         BUILDX_CMD="$BUILDX_CMD --load"
+        echo -e "${YELLOW}Building multi-arch images locally...${NC}"
+        echo -e "${BLUE}Note: Only one platform will be loaded locally (typically amd64)${NC}"
     fi
     
     BUILDX_CMD="$BUILDX_CMD ."
@@ -208,6 +243,11 @@ build_multi_arch() {
         
         if [ "$PUSH_IMAGE" = true ]; then
             echo -e "${GREEN}✓ Images pushed to registry for platforms: $PLATFORMS${NC}"
+        else
+            echo -e "${BLUE}✓ Multi-arch images built locally${NC}"
+            # Show local images
+            echo -e "${BLUE}Local images:${NC}"
+            docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}\t{{.CreatedAt}}" | grep "$PROJECT_NAME" | head -3
         fi
     else
         echo -e "${RED}✗ Failed to build multi-architecture Docker images${NC}"
@@ -215,10 +255,19 @@ build_multi_arch() {
     fi
 }
 
+# Function to clean up buildx resources if needed
+cleanup_buildx() {
+    if [ "$BUILD_MULTIARCH" = true ] && docker buildx ls | grep -q "$BUILDER_NAME"; then
+        echo -e "${YELLOW}Cleaning up buildx builder: $BUILDER_NAME${NC}"
+        docker buildx rm "$BUILDER_NAME" >/dev/null 2>&1 || true
+    fi
+}
+
 # Create .dockerignore if it doesn't exist
-if [ ! -f .dockerignore ]; then
-    echo -e "${YELLOW}Creating .dockerignore file...${NC}"
-    cat > .dockerignore << 'EOF'
+create_dockerignore() {
+    if [ ! -f .dockerignore ]; then
+        echo -e "${YELLOW}Creating .dockerignore file...${NC}"
+        cat > .dockerignore << 'EOF'
 # Git
 .git
 .gitignore
@@ -258,6 +307,12 @@ scripts/
 *_test.go
 test/
 testdata/
+test-output/
+
+# Output directories
+output/
+tmp/
+data/
 
 # CI/CD
 .github/
@@ -267,42 +322,72 @@ Jenkinsfile
 # Docker
 docker-compose*.yml
 EOF
-fi
+    fi
+}
 
 # Verify Dockerfile exists
 if [ ! -f "Dockerfile" ]; then
     echo -e "${RED}✗ Dockerfile not found in project root${NC}"
+    echo -e "${YELLOW}Please ensure Dockerfile exists in: $PROJECT_ROOT${NC}"
     exit 1
 fi
+
+# Create dockerignore
+create_dockerignore
+
+# Set up trap for cleanup
+trap cleanup_buildx EXIT
 
 # Build based on configuration
 if [ "$BUILD_MULTIARCH" = true ]; then
     build_multi_arch
+    BUILD_SUCCESS=$?
 else
     build_single_arch
+    BUILD_SUCCESS=$?
 fi
 
 # Summary
 echo ""
 echo -e "${BLUE}=== Build Summary ===${NC}"
-echo -e "${GREEN}✓ Docker image build completed successfully!${NC}"
-echo ""
-echo -e "${YELLOW}Built images:${NC}"
-echo -e "  $TAG_VERSION"
-echo -e "  $TAG_LATEST"
-echo ""
 
-if [ "$PUSH_IMAGE" = true ]; then
-    echo -e "${YELLOW}Images available in registry:${NC}"
+if [ $BUILD_SUCCESS -eq 0 ]; then
+    echo -e "${GREEN}✓ Docker image build completed successfully!${NC}"
+    echo ""
+    echo -e "${YELLOW}Built images:${NC}"
     echo -e "  $TAG_VERSION"
     echo -e "  $TAG_LATEST"
     echo ""
-    echo -e "${YELLOW}Pull the image:${NC}"
-    echo -e "  docker pull $TAG_VERSION"
-else
-    echo -e "${YELLOW}To run the image locally:${NC}"
-    echo -e "  docker run -p 8080:8080 -e RUN_MODE=standalone $TAG_VERSION"
+    echo -e "${YELLOW}Platforms: ${NC}$PLATFORMS"
+    
+    if [ "$PUSH_IMAGE" = true ]; then
+        echo ""
+        echo -e "${YELLOW}Images available in registry:${NC}"
+        echo -e "  $TAG_VERSION"
+        echo -e "  $TAG_LATEST"
+        echo ""
+        echo -e "${YELLOW}Pull the image:${NC}"
+        echo -e "  docker pull $TAG_VERSION"
+        echo -e "  docker pull $TAG_LATEST"
+    else
+        echo ""
+        echo -e "${YELLOW}To run the image locally:${NC}"
+        echo -e "  docker run -p 8080:8080 -e RUN_MODE=standalone $TAG_VERSION"
+        echo ""
+        echo -e "${YELLOW}To push to registry later:${NC}"
+        echo -e "  $0 --push"
+    fi
+    
     echo ""
-    echo -e "${YELLOW}To push to registry:${NC}"
-    echo -e "  $0 --push"
+    echo -e "${YELLOW}Docker deployment:${NC}"
+    echo -e "  ./scripts/deploy-docker.sh --image $TAG_VERSION"
+else
+    echo -e "${RED}✗ Docker image build failed!${NC}"
+    echo ""
+    echo -e "${YELLOW}Troubleshooting:${NC}"
+    echo -e "  1. Check Docker is running: docker info"
+    echo -e "  2. Verify Dockerfile syntax: docker build --dry-run ."
+    echo -e "  3. Try single-arch build: $0 --single-arch"
+    echo -e "  4. Build without cache: $0 --no-cache"
+    exit 1
 fi 

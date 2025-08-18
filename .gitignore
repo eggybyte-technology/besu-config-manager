@@ -35,6 +35,10 @@ data/
 !docker-compose*.yml
 !.gitignore
 
+# Test output directories
+test-output/
+testdata/
+
 # Logs
 *.log
 logs/
@@ -68,8 +72,10 @@ Thumbs.db
 # Node modules (if any JavaScript tools are used)
 node_modules/
 
-# Docker volumes
+# Docker volumes and local mounts
 .docker/
+local-output/
+local-data/
 
 # Kubernetes secrets and configs (if generated locally)
 *.pem

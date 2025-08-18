@@ -20,11 +20,11 @@ type BesuGenesis struct {
 	Difficulty    string                `json:"difficulty"`
 	Mixhash       string                `json:"mixHash"`
 	Coinbase      string                `json:"coinbase"`
-	BaseFeePerGas string                `json:"baseFeePerGas,omitempty"`
+	BaseFeePerGas *string               `json:"baseFeePerGas,omitempty"`
 	Alloc         map[string]*AllocItem `json:"alloc"`
 }
 
-// ChainConfig represents the chain configuration
+// ChainConfig represents the chain configuration based on Besu requirements
 type ChainConfig struct {
 	ChainID             int64         `json:"chainId"`
 	HomesteadBlock      int64         `json:"homesteadBlock"`
@@ -36,7 +36,7 @@ type ChainConfig struct {
 	PetersburgBlock     int64         `json:"petersburgBlock"`
 	IstanbulBlock       int64         `json:"istanbulBlock"`
 	BerlinBlock         int64         `json:"berlinBlock"`
-	LondonBlock         int64         `json:"londonBlock"`
+	LondonBlock         *int64        `json:"londonBlock,omitempty"`
 	IBFT2               *IBFT2Config  `json:"ibft2,omitempty"`
 	QBFT                *QBFTConfig   `json:"qbft,omitempty"`
 	Clique              *CliqueConfig `json:"clique,omitempty"`
@@ -50,7 +50,7 @@ type IBFT2Config struct {
 	Validators         []string `json:"validators"`
 }
 
-// QBFTConfig represents QBFT consensus configuration
+// QBFTConfig represents QBFT consensus configuration based on Besu documentation
 type QBFTConfig struct {
 	BlockPeriodSeconds int      `json:"blockperiodseconds"`
 	EpochLength        int      `json:"epochlength"`
@@ -71,8 +71,25 @@ type AllocItem struct {
 	Storage map[string]string `json:"storage,omitempty"`
 }
 
-// GenerateGenesis creates a genesis file based on the configuration
+// GenerateGenesis creates a genesis file based on the configuration according to Besu best practices
 func GenerateGenesis(cfg *config.GenesisConfig) (*BesuGenesis, error) {
+	// Apply defaults if not specified
+	if cfg.BlockPeriod == 0 {
+		cfg.BlockPeriod = 2
+	}
+	if cfg.EpochLength == 0 {
+		cfg.EpochLength = 30000
+	}
+	if cfg.RequestTimeout == 0 {
+		cfg.RequestTimeout = 10
+	}
+	if cfg.GasLimit == "" {
+		cfg.GasLimit = "0x1fffffffffffff" // Very high gas limit for private networks
+	}
+	if cfg.Difficulty == "" {
+		cfg.Difficulty = "0x1" // Low difficulty for private networks
+	}
+
 	genesis := &BesuGenesis{
 		Config: &ChainConfig{
 			ChainID:             cfg.ChainID,
@@ -85,25 +102,35 @@ func GenerateGenesis(cfg *config.GenesisConfig) (*BesuGenesis, error) {
 			PetersburgBlock:     0,
 			IstanbulBlock:       0,
 			BerlinBlock:         0,
-			LondonBlock:         0,
 		},
-		Nonce:         "0x0",
-		Timestamp:     "0x0",
-		GasLimit:      "0x1fffffffffffff",
-		Difficulty:    "0x1",
-		Mixhash:       "0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365",
-		Coinbase:      "0x0000000000000000000000000000000000000000",
-		BaseFeePerGas: "0x0",
-		Alloc:         make(map[string]*AllocItem),
+		Nonce:      "0x0",
+		Timestamp:  "0x0",
+		GasLimit:   cfg.GasLimit,
+		Difficulty: cfg.Difficulty,
+		Mixhash:    "0x63746963616c2062797a616e74696e65206661756c7420746f6c6572616e6365",
+		Coinbase:   "0x0000000000000000000000000000000000000000",
+		Alloc:      make(map[string]*AllocItem),
 	}
 
-	// Configure consensus mechanism
+	// Configure baseFeePerGas for London hard fork compatibility
+	if cfg.IsZeroGasNetwork {
+		// For zero gas networks, set baseFeePerGas to 0
+		baseFee := "0x0"
+		genesis.BaseFeePerGas = &baseFee
+		genesis.Config.LondonBlock = &[]int64{0}[0] // Enable London at block 0
+	} else {
+		// For non-zero gas networks, omit baseFeePerGas to disable London fork
+		genesis.BaseFeePerGas = nil
+		// Don't set LondonBlock to keep it disabled
+	}
+
+	// Configure consensus mechanism according to Besu documentation
 	switch strings.ToLower(cfg.Consensus) {
 	case "ibft2":
 		genesis.Config.IBFT2 = &IBFT2Config{
 			BlockPeriodSeconds: cfg.BlockPeriod,
-			EpochLength:        30000,
-			RequestTimeout:     10,
+			EpochLength:        cfg.EpochLength,
+			RequestTimeout:     cfg.RequestTimeout,
 			Validators:         cfg.InitialValidators,
 		}
 
@@ -117,12 +144,12 @@ func GenerateGenesis(cfg *config.GenesisConfig) (*BesuGenesis, error) {
 	case "qbft":
 		genesis.Config.QBFT = &QBFTConfig{
 			BlockPeriodSeconds: cfg.BlockPeriod,
-			EpochLength:        30000,
-			RequestTimeout:     10,
+			EpochLength:        cfg.EpochLength,
+			RequestTimeout:     cfg.RequestTimeout,
 			Validators:         cfg.InitialValidators,
 		}
 
-		// Generate extra data for QBFT
+		// Generate extra data for QBFT according to Besu specifications
 		extraData, err := generateQBFTExtraData(cfg.InitialValidators)
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate QBFT extra data: %v", err)
@@ -132,7 +159,7 @@ func GenerateGenesis(cfg *config.GenesisConfig) (*BesuGenesis, error) {
 	case "clique":
 		genesis.Config.Clique = &CliqueConfig{
 			Period: cfg.BlockPeriod,
-			Epoch:  30000,
+			Epoch:  cfg.EpochLength,
 		}
 
 		// Generate extra data for Clique
@@ -143,35 +170,54 @@ func GenerateGenesis(cfg *config.GenesisConfig) (*BesuGenesis, error) {
 		genesis.ExtraData = extraData
 
 	default:
-		return nil, fmt.Errorf("unsupported consensus mechanism: %s", cfg.Consensus)
+		return nil, fmt.Errorf("unsupported consensus mechanism: %s (supported: qbft, ibft2, clique)", cfg.Consensus)
 	}
 
-	// Add allocations
+	// Add allocations from configuration
 	for address, balance := range cfg.Alloc {
 		genesis.Alloc[address] = &AllocItem{
 			Balance: balance,
 		}
 	}
 
-	// Add default allocation for deployer if not specified
+	// Add default allocation for development if no allocations specified
 	if len(genesis.Alloc) == 0 {
-		genesis.Alloc["0x627306090abaB3A6e1400e9345bC60c78a8BEf57"] = &AllocItem{
-			Balance: "0x200000000000000000000000000000000000000000000000000000000000000",
+		// Default development account with large balance for testing
+		defaultDevAccount := "0x627306090abaB3A6e1400e9345bC60c78a8BEf57"
+		defaultBalance := "0x200000000000000000000000000000000000000000000000000000000000000" // Very large balance
+
+		genesis.Alloc[defaultDevAccount] = &AllocItem{
+			Balance: defaultBalance,
+		}
+
+		// Add additional development accounts for convenience
+		devAccounts := []string{
+			"0xf17f52151EbEF6C7334FAD080c5704D77216b732",
+			"0xC5fdf4076b8F3A5357c5E395ab970B5B54098Fef",
+			"0x821aEa9a577a9b44299B9c15c88cf3087F3b5544",
+		}
+
+		for _, account := range devAccounts {
+			genesis.Alloc[account] = &AllocItem{
+				Balance: "0x1000000000000000000000000000000000000000000000000000000000000", // Smaller but still large balance
+			}
 		}
 	}
 
 	return genesis, nil
 }
 
-// generateIBFT2ExtraData generates the extra data field for IBFT2
+// generateIBFT2ExtraData generates the extra data field for IBFT2 according to specifications
 func generateIBFT2ExtraData(validators []string) (string, error) {
 	if len(validators) == 0 {
-		return "", fmt.Errorf("at least one validator is required")
+		// Use a default validator address for development purposes
+		validators = []string{"0x627306090abaB3A6e1400e9345bC60c78a8BEf57"}
 	}
 
 	// IBFT2 extra data format:
 	// 32 bytes of vanity data + validator addresses + 65 bytes of seal
 	vanity := make([]byte, 32)
+	copy(vanity, []byte("Besu IBFT2 Genesis Block"))
 
 	var validatorBytes []byte
 	for _, validator := range validators {
@@ -196,15 +242,17 @@ func generateIBFT2ExtraData(validators []string) (string, error) {
 	return "0x" + hex.EncodeToString(extraData), nil
 }
 
-// generateQBFTExtraData generates the extra data field for QBFT
+// generateQBFTExtraData generates the extra data field for QBFT according to Besu specifications
 func generateQBFTExtraData(validators []string) (string, error) {
 	if len(validators) == 0 {
-		return "", fmt.Errorf("at least one validator is required")
+		// Use a default validator address for development purposes
+		validators = []string{"0x627306090abaB3A6e1400e9345bC60c78a8BEf57"}
 	}
 
-	// QBFT extra data format:
+	// QBFT extra data format (similar to IBFT2 but with QBFT-specific requirements):
 	// 32 bytes of vanity data + validator addresses + 65 bytes of seal
 	vanity := make([]byte, 32)
+	copy(vanity, []byte("Besu QBFT Genesis Block"))
 
 	var validatorBytes []byte
 	for _, validator := range validators {
@@ -220,7 +268,7 @@ func generateQBFTExtraData(validators []string) (string, error) {
 		validatorBytes = append(validatorBytes, addr.Bytes()...)
 	}
 
-	// 65 bytes of seal (empty for genesis)
+	// 65 bytes of seal (empty for genesis block)
 	seal := make([]byte, 65)
 
 	extraData := append(vanity, validatorBytes...)
@@ -232,12 +280,14 @@ func generateQBFTExtraData(validators []string) (string, error) {
 // generateCliqueExtraData generates the extra data field for Clique
 func generateCliqueExtraData(validators []string) (string, error) {
 	if len(validators) == 0 {
-		return "", fmt.Errorf("at least one validator is required")
+		// Use a default validator address for development purposes
+		validators = []string{"0x627306090abaB3A6e1400e9345bC60c78a8BEf57"}
 	}
 
 	// Clique extra data format:
 	// 32 bytes of vanity data + validator addresses + 65 bytes of seal
 	vanity := make([]byte, 32)
+	copy(vanity, []byte("Besu Clique Genesis Block"))
 
 	var validatorBytes []byte
 	for _, validator := range validators {
@@ -262,11 +312,55 @@ func generateCliqueExtraData(validators []string) (string, error) {
 	return "0x" + hex.EncodeToString(extraData), nil
 }
 
-// ToJSON converts the genesis to JSON string
+// ToJSON converts the genesis to JSON string with proper formatting
 func (g *BesuGenesis) ToJSON() (string, error) {
 	data, err := json.MarshalIndent(g, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal genesis to JSON: %v", err)
 	}
 	return string(data), nil
+}
+
+// ValidateGenesis validates the genesis configuration according to Besu requirements
+func ValidateGenesis(cfg *config.GenesisConfig) error {
+	// Validate chain ID
+	if cfg.ChainID <= 0 {
+		return fmt.Errorf("chain ID must be positive, got: %d", cfg.ChainID)
+	}
+
+	// Validate consensus mechanism
+	validConsensus := map[string]bool{
+		"qbft":   true,
+		"ibft2":  true,
+		"clique": true,
+	}
+	if !validConsensus[strings.ToLower(cfg.Consensus)] {
+		return fmt.Errorf("unsupported consensus mechanism: %s", cfg.Consensus)
+	}
+
+	// Validate block period
+	if cfg.BlockPeriod < 1 {
+		return fmt.Errorf("block period must be at least 1 second, got: %d", cfg.BlockPeriod)
+	}
+
+	// Validate epoch length for QBFT and IBFT2
+	if (strings.ToLower(cfg.Consensus) == "qbft" || strings.ToLower(cfg.Consensus) == "ibft2") && cfg.EpochLength < 1 {
+		return fmt.Errorf("epoch length must be at least 1 for %s consensus", cfg.Consensus)
+	}
+
+	// Validate validator addresses
+	for _, validator := range cfg.InitialValidators {
+		if validator != "" && !common.IsHexAddress(validator) {
+			return fmt.Errorf("invalid validator address: %s", validator)
+		}
+	}
+
+	// Validate allocation addresses
+	for address := range cfg.Alloc {
+		if !common.IsHexAddress(address) {
+			return fmt.Errorf("invalid allocation address: %s", address)
+		}
+	}
+
+	return nil
 }
