@@ -1,10 +1,10 @@
 # Configuration Reference
 
-Complete configuration reference for Besu Config Generator.
+Complete configuration reference for Besu Config Manager.
 
 ## 🎯 Overview
 
-The Besu Config Generator supports comprehensive configuration through environment variables, command-line flags, and default settings. This reference covers all available options for customizing the service behavior.
+The Besu Config Manager supports comprehensive configuration through environment variables, command-line flags, and default settings. This reference covers all available options for customizing the service behavior.
 
 ## 🔧 Core Configuration
 
@@ -85,6 +85,40 @@ The following aliases are supported for `RUN_MODE`:
 |----------|-------------|---------|-------|
 | `BESU_DEFAULT_TX_POOL_MAX_SIZE` | Default transaction pool size | `4096` | `100-100000` |
 | `BESU_DEFAULT_TX_POOL_RETENTION` | Default pool retention hours | `24` | `1-168` |
+
+## 🔄 Dynamic Node Management Configuration
+
+### Node Validation Settings
+
+| Variable | Description | Default | Options |
+|----------|-------------|---------|---------|
+| `BESU_ENABLE_DYNAMIC_NODES` | Enable dynamic node management | `true` | `true`, `false` |
+| `BESU_VALIDATE_NODE_NAMES` | Validate node name uniqueness | `true` | `true`, `false` |
+| `BESU_ALLOW_DUPLICATE_NODES` | Allow duplicate node configurations | `false` | `true`, `false` |
+
+### Network Impact Configuration
+
+| Variable | Description | Default | Options |
+|----------|-------------|---------|---------|
+| `BESU_AUTO_RESTART_POLICY` | Automatic restart policy for node changes | `manual` | `manual`, `auto`, `conditional` |
+| `BESU_IMPACT_ANALYSIS_ENABLED` | Enable network impact analysis | `true` | `true`, `false` |
+| `BESU_MAX_DOWNTIME_MINUTES` | Maximum acceptable downtime for changes | `10` | `1-120` |
+
+### Operations History
+
+| Variable | Description | Default | Range |
+|----------|-------------|---------|-------|
+| `BESU_OPERATIONS_HISTORY_SIZE` | Maximum operations to store in history | `1000` | `100-10000` |
+| `BESU_OPERATIONS_RETENTION_DAYS` | Days to retain operation history | `30` | `1-365` |
+| `BESU_ENABLE_AUDIT_LOGGING` | Enable detailed audit logging | `true` | `true`, `false` |
+
+### Static Nodes Management
+
+| Variable | Description | Default | Options |
+|----------|-------------|---------|---------|
+| `BESU_AUTO_UPDATE_STATIC_NODES` | Automatically update static-nodes.json | `true` | `true`, `false` |
+| `BESU_STATIC_NODES_BACKUP` | Create backup before updating static nodes | `true` | `true`, `false` |
+| `BESU_BOOTNODE_SYNC_INTERVAL` | Interval to sync bootnode configurations (seconds) | `300` | `60-3600` |
 
 ## 🛠️ Development Configuration
 
@@ -316,6 +350,19 @@ GIN_MODE=release
 BESU_DEFAULT_MIN_GAS_PRICE=1000000000
 ```
 
+### Dynamic Node Management Security
+
+```bash
+# Secure dynamic node management
+BESU_VALIDATE_NODE_NAMES=true
+BESU_ALLOW_DUPLICATE_NODES=false
+BESU_ENABLE_AUDIT_LOGGING=true
+
+# Network change policies
+BESU_AUTO_RESTART_POLICY=manual
+BESU_MAX_DOWNTIME_MINUTES=5
+```
+
 ## 📊 Monitoring Configuration
 
 ### Metrics and Logging
@@ -349,6 +396,11 @@ BESU_ENABLE_DEV_ACCOUNTS=true
 BESU_DEFAULT_CHAIN_ID=1337
 BESU_DEFAULT_CONSENSUS=qbft
 BESU_DEFAULT_BLOCK_PERIOD=2
+
+# Dynamic node management (development)
+BESU_ENABLE_DYNAMIC_NODES=true
+BESU_AUTO_RESTART_POLICY=auto
+BESU_OPERATIONS_HISTORY_SIZE=100
 ```
 
 ### Testing Environment
@@ -363,6 +415,11 @@ BESU_ENABLE_DEV_ACCOUNTS=false
 BESU_DEFAULT_CHAIN_ID=3333
 BESU_DEFAULT_CONSENSUS=qbft
 BESU_DEFAULT_BLOCK_PERIOD=1
+
+# Dynamic node management (testing)
+BESU_ENABLE_DYNAMIC_NODES=true
+BESU_AUTO_RESTART_POLICY=conditional
+BESU_IMPACT_ANALYSIS_ENABLED=true
 ```
 
 ### Production Environment
@@ -380,6 +437,14 @@ BESU_DEFAULT_BLOCK_PERIOD=5
 BESU_DEFAULT_MIN_GAS_PRICE=1000000000
 BESU_DEFAULT_HOST_ALLOWLIST="api.example.com,rpc.example.com"
 BESU_DEFAULT_CORS_ORIGINS="https://app.example.com"
+
+# Dynamic node management (production)
+BESU_ENABLE_DYNAMIC_NODES=true
+BESU_AUTO_RESTART_POLICY=manual
+BESU_MAX_DOWNTIME_MINUTES=5
+BESU_VALIDATE_NODE_NAMES=true
+BESU_ENABLE_AUDIT_LOGGING=true
+BESU_OPERATIONS_RETENTION_DAYS=90
 ```
 
 ## 🔄 Dynamic Configuration
@@ -435,6 +500,10 @@ BESU_DEFAULT_MIN_GAS_PRICE=0
 
 # Development settings
 BESU_ENABLE_DEV_ACCOUNTS=true
+
+# Dynamic node management
+BESU_ENABLE_DYNAMIC_NODES=true
+BESU_AUTO_RESTART_POLICY=conditional
 ```
 
 ### Kubernetes ConfigMap
@@ -453,6 +522,11 @@ data:
   BESU_DEFAULT_BLOCK_PERIOD: "2"
   BESU_ENABLE_ZERO_GAS_PRICE: "true"
   BESU_DEFAULT_MIN_GAS_PRICE: "0"
+  # Dynamic node management
+  BESU_ENABLE_DYNAMIC_NODES: "true"
+  BESU_AUTO_RESTART_POLICY: "manual"
+  BESU_VALIDATE_NODE_NAMES: "true"
+  BESU_ENABLE_AUDIT_LOGGING: "true"
 ```
 
 ## 🆘 Troubleshooting Configuration
@@ -464,6 +538,7 @@ data:
 3. **Consensus Mismatch**: Verify consensus mechanism is supported
 4. **Storage Permissions**: Check output directory permissions
 5. **Kubernetes Access**: Verify RBAC permissions for ConfigMaps
+6. **Dynamic Node Conflicts**: Check for duplicate node names
 
 ### Debug Configuration
 
@@ -473,6 +548,10 @@ GIN_MODE=debug
 LOG_LEVEL=DEBUG
 LOG_FORMAT=json
 
+# Dynamic node management debugging
+BESU_ENABLE_AUDIT_LOGGING=true
+BESU_OPERATIONS_HISTORY_SIZE=1000
+
 # Check configuration endpoint
 curl http://localhost:8080/debug/config
 ```
@@ -481,7 +560,7 @@ curl http://localhost:8080/debug/config
 
 ```bash
 # Validate configuration before deployment
-./besu-config-generator --validate-config
+./besu-config-manager --validate-config
 
 # Check specific settings
 curl http://localhost:8080/info

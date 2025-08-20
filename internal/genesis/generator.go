@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/eggybyte-technology/besu-config-generator/internal/config"
+	"github.com/eggybyte-technology/besu-config-manager/internal/config"
+	"github.com/eggybyte-technology/besu-config-manager/internal/logger"
 	"github.com/ethereum/go-ethereum/common"
 )
 
@@ -73,21 +74,28 @@ type AllocItem struct {
 
 // GenerateGenesis creates a genesis file based on the configuration according to Besu best practices
 func GenerateGenesis(cfg *config.GenesisConfig) (*BesuGenesis, error) {
+	logger.Log.Info("Starting genesis generation for chainId: %d, consensus: %s", cfg.ChainID, cfg.Consensus)
+
 	// Apply defaults if not specified
 	if cfg.BlockPeriod == 0 {
 		cfg.BlockPeriod = 2
+		logger.Log.Debug("BlockPeriod not set, defaulting to %d", cfg.BlockPeriod)
 	}
 	if cfg.EpochLength == 0 {
 		cfg.EpochLength = 30000
+		logger.Log.Debug("EpochLength not set, defaulting to %d", cfg.EpochLength)
 	}
 	if cfg.RequestTimeout == 0 {
 		cfg.RequestTimeout = 10
+		logger.Log.Debug("RequestTimeout not set, defaulting to %d", cfg.RequestTimeout)
 	}
 	if cfg.GasLimit == "" {
 		cfg.GasLimit = "0x1fffffffffffff" // Very high gas limit for private networks
+		logger.Log.Debug("GasLimit not set, defaulting to %s", cfg.GasLimit)
 	}
 	if cfg.Difficulty == "" {
 		cfg.Difficulty = "0x1" // Low difficulty for private networks
+		logger.Log.Debug("Difficulty not set, defaulting to %s", cfg.Difficulty)
 	}
 
 	genesis := &BesuGenesis{
@@ -113,20 +121,32 @@ func GenerateGenesis(cfg *config.GenesisConfig) (*BesuGenesis, error) {
 	}
 
 	// Configure baseFeePerGas for London hard fork compatibility
-	if cfg.IsZeroGasNetwork {
+	isZeroGas := true
+	if cfg.IsZeroGasNetwork != nil {
+		isZeroGas = *cfg.IsZeroGasNetwork
+		logger.Log.Debug("IsZeroGasNetwork explicitly set to: %t", isZeroGas)
+	} else {
+		logger.Log.Debug("IsZeroGasNetwork not specified, defaulting to: %t", isZeroGas)
+	}
+
+	if isZeroGas {
 		// For zero gas networks, set baseFeePerGas to 0
+		logger.Log.Debug("Zero gas network enabled, setting baseFeePerGas to 0 and enabling London fork at block 0")
 		baseFee := "0x0"
 		genesis.BaseFeePerGas = &baseFee
 		genesis.Config.LondonBlock = &[]int64{0}[0] // Enable London at block 0
 	} else {
 		// For non-zero gas networks, omit baseFeePerGas to disable London fork
+		logger.Log.Debug("Zero gas network disabled, London fork will be disabled")
 		genesis.BaseFeePerGas = nil
 		// Don't set LondonBlock to keep it disabled
 	}
 
 	// Configure consensus mechanism according to Besu documentation
+	logger.Log.Debug("Configuring consensus mechanism: %s", cfg.Consensus)
 	switch strings.ToLower(cfg.Consensus) {
 	case "ibft2":
+		logger.Log.Debug("Setting up IBFT2 consensus with %d validators", len(cfg.InitialValidators))
 		genesis.Config.IBFT2 = &IBFT2Config{
 			BlockPeriodSeconds: cfg.BlockPeriod,
 			EpochLength:        cfg.EpochLength,
@@ -137,11 +157,13 @@ func GenerateGenesis(cfg *config.GenesisConfig) (*BesuGenesis, error) {
 		// Generate extra data for IBFT2
 		extraData, err := generateIBFT2ExtraData(cfg.InitialValidators)
 		if err != nil {
+			logger.Log.Error("Failed to generate IBFT2 extra data: %v", err)
 			return nil, fmt.Errorf("failed to generate IBFT2 extra data: %v", err)
 		}
 		genesis.ExtraData = extraData
 
 	case "qbft":
+		logger.Log.Debug("Setting up QBFT consensus with %d validators", len(cfg.InitialValidators))
 		genesis.Config.QBFT = &QBFTConfig{
 			BlockPeriodSeconds: cfg.BlockPeriod,
 			EpochLength:        cfg.EpochLength,
@@ -152,11 +174,13 @@ func GenerateGenesis(cfg *config.GenesisConfig) (*BesuGenesis, error) {
 		// Generate extra data for QBFT according to Besu specifications
 		extraData, err := generateQBFTExtraData(cfg.InitialValidators)
 		if err != nil {
+			logger.Log.Error("Failed to generate QBFT extra data: %v", err)
 			return nil, fmt.Errorf("failed to generate QBFT extra data: %v", err)
 		}
 		genesis.ExtraData = extraData
 
 	case "clique":
+		logger.Log.Debug("Setting up Clique consensus with %d validators", len(cfg.InitialValidators))
 		genesis.Config.Clique = &CliqueConfig{
 			Period: cfg.BlockPeriod,
 			Epoch:  cfg.EpochLength,
@@ -165,15 +189,18 @@ func GenerateGenesis(cfg *config.GenesisConfig) (*BesuGenesis, error) {
 		// Generate extra data for Clique
 		extraData, err := generateCliqueExtraData(cfg.InitialValidators)
 		if err != nil {
+			logger.Log.Error("Failed to generate Clique extra data: %v", err)
 			return nil, fmt.Errorf("failed to generate Clique extra data: %v", err)
 		}
 		genesis.ExtraData = extraData
 
 	default:
+		logger.Log.Error("Unsupported consensus mechanism: %s", cfg.Consensus)
 		return nil, fmt.Errorf("unsupported consensus mechanism: %s (supported: qbft, ibft2, clique)", cfg.Consensus)
 	}
 
 	// Add allocations from configuration
+	logger.Log.Debug("Processing %d allocations from request", len(cfg.Alloc))
 	for address, balance := range cfg.Alloc {
 		genesis.Alloc[address] = &AllocItem{
 			Balance: balance,
@@ -182,6 +209,7 @@ func GenerateGenesis(cfg *config.GenesisConfig) (*BesuGenesis, error) {
 
 	// Add default allocation for development if no allocations specified
 	if len(genesis.Alloc) == 0 {
+		logger.Log.Debug("No allocations provided, adding default development accounts")
 		// Default development account with large balance for testing
 		defaultDevAccount := "0x627306090abaB3A6e1400e9345bC60c78a8BEf57"
 		defaultBalance := "0x200000000000000000000000000000000000000000000000000000000000000" // Very large balance
@@ -202,14 +230,17 @@ func GenerateGenesis(cfg *config.GenesisConfig) (*BesuGenesis, error) {
 				Balance: "0x1000000000000000000000000000000000000000000000000000000000000", // Smaller but still large balance
 			}
 		}
+		logger.Log.Info("Added %d default development accounts", len(devAccounts)+1)
 	}
 
+	logger.Log.Info("Genesis configuration generated successfully for chainId: %d with %d allocated accounts", cfg.ChainID, len(genesis.Alloc))
 	return genesis, nil
 }
 
 // generateIBFT2ExtraData generates the extra data field for IBFT2 according to specifications
 func generateIBFT2ExtraData(validators []string) (string, error) {
 	if len(validators) == 0 {
+		logger.Log.Warn("No validators provided for IBFT2, using default validator for development")
 		// Use a default validator address for development purposes
 		validators = []string{"0x627306090abaB3A6e1400e9345bC60c78a8BEf57"}
 	}
@@ -245,6 +276,7 @@ func generateIBFT2ExtraData(validators []string) (string, error) {
 // generateQBFTExtraData generates the extra data field for QBFT according to Besu specifications
 func generateQBFTExtraData(validators []string) (string, error) {
 	if len(validators) == 0 {
+		logger.Log.Warn("No validators provided for QBFT, using default validator for development")
 		// Use a default validator address for development purposes
 		validators = []string{"0x627306090abaB3A6e1400e9345bC60c78a8BEf57"}
 	}
@@ -280,6 +312,7 @@ func generateQBFTExtraData(validators []string) (string, error) {
 // generateCliqueExtraData generates the extra data field for Clique
 func generateCliqueExtraData(validators []string) (string, error) {
 	if len(validators) == 0 {
+		logger.Log.Warn("No validators provided for Clique, using default validator for development")
 		// Use a default validator address for development purposes
 		validators = []string{"0x627306090abaB3A6e1400e9345bC60c78a8BEf57"}
 	}
@@ -316,6 +349,7 @@ func generateCliqueExtraData(validators []string) (string, error) {
 func (g *BesuGenesis) ToJSON() (string, error) {
 	data, err := json.MarshalIndent(g, "", "  ")
 	if err != nil {
+		logger.Log.Error("Failed to marshal genesis to JSON: %v", err)
 		return "", fmt.Errorf("failed to marshal genesis to JSON: %v", err)
 	}
 	return string(data), nil

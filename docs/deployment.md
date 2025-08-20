@@ -1,643 +1,609 @@
 # Deployment Guide
 
-Production deployment guide for Besu Config Generator.
+Production deployment guide for Besu Config Manager with Helm Charts.
 
 ## 🎯 Deployment Overview
 
-The Besu Config Generator supports multiple deployment modes optimized for different environments:
+The Besu Config Manager supports comprehensive blockchain network deployment with **dynamic node management** capabilities. Our Helm chart provides a complete, production-ready blockchain infrastructure.
 
-- **Standalone Mode**: For development, testing, and CI/CD pipelines
-- **Kubernetes Mode**: For production environments with ConfigMap storage
-- **Docker Mode**: For containerized environments with volume mounts
+### Architecture Components
+
+- **besu-config-manager**: Persistent service for dynamic blockchain configuration
+- **Genesis Generator**: Creates and manages blockchain genesis configuration
+- **Dynamic Node Management**: Real-time node addition/removal capabilities
+- **Bootnode Services**: Network discovery and peer management
+- **Validator Nodes**: Consensus participation and block production
+- **Member Nodes**: Transaction processing without validation rights
+- **RPC Nodes**: External API access with full Ethereum JSON-RPC compatibility
 
 ## 🚀 Quick Deployment
-
-### Docker Compose (Recommended for Testing)
-
-```yaml
-version: '3.8'
-services:
-  besu-config-generator:
-    image: eggybyte/besu-config-generator:latest
-    ports:
-      - "8080:8080"
-    environment:
-      - RUN_MODE=standalone
-      - OUTPUT_DIR=/app/output
-      - GIN_MODE=release
-      - BESU_ENABLE_ZERO_GAS_PRICE=true
-    volumes:
-      - ./besu-configs:/app/output
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-```
-
-### Standalone Binary
-
-```bash
-# Download and run
-wget https://github.com/eggybyte/besu-config-generator/releases/latest/download/besu-config-generator-linux-amd64
-chmod +x besu-config-generator-linux-amd64
-
-# Configure environment
-export RUN_MODE=standalone
-export OUTPUT_DIR=/opt/besu-configs
-export PORT=8080
-
-# Run service
-./besu-config-generator-linux-amd64
-```
-
-## ☸️ Kubernetes Deployment
 
 ### Prerequisites
 
 - Kubernetes cluster (1.19+)
-- kubectl configured
-- RBAC permissions for ConfigMap operations
+- Helm 3.x
+- kubectl configured and connected to your cluster
+- RBAC permissions for ConfigMap and Secret operations
 
-### 1. Create Namespace
-
-```yaml
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: besu-system
-  labels:
-    name: besu-system
-```
-
-### 2. RBAC Configuration
-
-```yaml
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: besu-config-generator
-  namespace: besu-system
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: besu-config-generator
-rules:
-- apiGroups: [""]
-  resources: ["configmaps", "secrets"]
-  verbs: ["get", "list", "create", "update", "patch", "delete"]
-- apiGroups: [""]
-  resources: ["namespaces"]
-  verbs: ["get", "list"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: besu-config-generator
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: besu-config-generator
-subjects:
-- kind: ServiceAccount
-  name: besu-config-generator
-  namespace: besu-system
-```
-
-### 3. ConfigMap for Environment Variables
-
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: besu-config-generator-config
-  namespace: besu-system
-data:
-  RUN_MODE: "kubernetes"
-  GIN_MODE: "release"
-  NAMESPACE: "besu-system"
-  BESU_DEFAULT_CHAIN_ID: "1337"
-  BESU_DEFAULT_CONSENSUS: "qbft"
-  BESU_DEFAULT_BLOCK_PERIOD: "2"
-  BESU_ENABLE_ZERO_GAS_PRICE: "true"
-  BESU_DEFAULT_MIN_GAS_PRICE: "0"
-```
-
-### 4. Deployment
-
-```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: besu-config-generator
-  namespace: besu-system
-  labels:
-    app: besu-config-generator
-spec:
-  replicas: 2
-  selector:
-    matchLabels:
-      app: besu-config-generator
-  template:
-    metadata:
-      labels:
-        app: besu-config-generator
-    spec:
-      serviceAccountName: besu-config-generator
-      containers:
-      - name: besu-config-generator
-        image: eggybyte/besu-config-generator:latest
-        ports:
-        - containerPort: 8080
-          name: http
-        envFrom:
-        - configMapRef:
-            name: besu-config-generator-config
-        livenessProbe:
-          httpGet:
-            path: /health
-            port: 8080
-          initialDelaySeconds: 30
-          periodSeconds: 10
-        readinessProbe:
-          httpGet:
-            path: /health
-            port: 8080
-          initialDelaySeconds: 5
-          periodSeconds: 5
-        resources:
-          requests:
-            memory: "128Mi"
-            cpu: "100m"
-          limits:
-            memory: "512Mi"
-            cpu: "500m"
-        securityContext:
-          allowPrivilegeEscalation: false
-          runAsNonRoot: true
-          runAsUser: 1000
-          readOnlyRootFilesystem: true
-          capabilities:
-            drop:
-            - ALL
-```
-
-### 5. Service
-
-```yaml
-apiVersion: v1
-kind: Service
-metadata:
-  name: besu-config-generator
-  namespace: besu-system
-  labels:
-    app: besu-config-generator
-spec:
-  type: ClusterIP
-  ports:
-  - port: 80
-    targetPort: 8080
-    protocol: TCP
-    name: http
-  selector:
-    app: besu-config-generator
-```
-
-### 6. Ingress (Optional)
-
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: besu-config-generator
-  namespace: besu-system
-  annotations:
-    nginx.ingress.kubernetes.io/rewrite-target: /
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-spec:
-  tls:
-  - hosts:
-    - besu-config.yourdomain.com
-    secretName: besu-config-tls
-  rules:
-  - host: besu-config.yourdomain.com
-    http:
-      paths:
-      - path: /
-        pathType: Prefix
-        backend:
-          service:
-            name: besu-config-generator
-            port:
-              number: 80
-```
-
-### Deploy to Kubernetes
+### Basic Deployment
 
 ```bash
-# Apply all configurations
-kubectl apply -f namespace.yaml
-kubectl apply -f rbac.yaml
-kubectl apply -f configmap.yaml
-kubectl apply -f deployment.yaml
-kubectl apply -f service.yaml
-kubectl apply -f ingress.yaml
+# Clone the repository
+git clone https://github.com/eggybyte-technology/crypto.git
+cd crypto
+
+# Deploy eggybyte-chain with default settings
+helm install eggybyte-chain ./helm/eggybyte-chain \
+  --namespace eggybyte-chain \
+  --create-namespace \
+  --set global.chainId=1337 \
+  --set global.consensus=qbft
 
 # Verify deployment
-kubectl get pods -n besu-system
-kubectl logs -f deployment/besu-config-generator -n besu-system
+kubectl get pods -n eggybyte-chain
+kubectl get services -n eggybyte-chain
 ```
 
-## 🔧 Production Configuration
-
-### Environment Variables for Production
+### Custom Configuration Deployment
 
 ```bash
-# Core settings
-RUN_MODE=kubernetes
-GIN_MODE=release
-NAMESPACE=besu-production
-
-# Network configuration
-BESU_DEFAULT_CHAIN_ID=8888
-BESU_DEFAULT_CONSENSUS=qbft
-BESU_DEFAULT_BLOCK_PERIOD=5
-BESU_DEFAULT_EPOCH_LENGTH=30000
-
-# Security settings
-BESU_ENABLE_ZERO_GAS_PRICE=false
-BESU_DEFAULT_MIN_GAS_PRICE=1000000000
-BESU_DEFAULT_HOST_ALLOWLIST=localhost,*.yourdomain.com
-BESU_DEFAULT_CORS_ORIGINS=https://*.yourdomain.com
-
-# Development features (disable in production)
-BESU_ENABLE_DEV_ACCOUNTS=false
-GIN_MODE=release
+# Deploy with custom values
+helm install eggybyte-chain ./helm/eggybyte-chain \
+  --namespace production-blockchain \
+  --create-namespace \
+  --values custom-values.yaml \
+  --set global.chainId=8888 \
+  --set global.consensus=qbft \
+  --set global.isZeroGasNetwork=false \
+  --set validators.count=7 \
+  --set members.count=3
 ```
 
-### Resource Requirements
+## 📋 Deployment Process
 
-#### Minimum Requirements
-- **CPU**: 100m
-- **Memory**: 128Mi
-- **Storage**: 1Gi (for ConfigMaps)
+### 1. Service Initialization Sequence
 
-#### Recommended for Production
-- **CPU**: 500m
-- **Memory**: 512Mi
-- **Storage**: 10Gi
-- **Replicas**: 2-3 for high availability
+The deployment follows a carefully orchestrated sequence:
 
-### Security Configuration
-
-#### Pod Security Standards
-
-```yaml
-spec:
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 1000
-    fsGroup: 1000
-  containers:
-  - name: besu-config-generator
-    securityContext:
-      allowPrivilegeEscalation: false
-      readOnlyRootFilesystem: true
-      runAsNonRoot: true
-      runAsUser: 1000
-      capabilities:
-        drop:
-        - ALL
+```
+1. besu-config-manager (Deployment) - Starts immediately
+2. besu-config-manager-wait (Job, weight: 5) - Waits for service ready
+3. genesis-generator (Job, weight: 10) - Creates genesis configuration
+4. bootnode-config-job (Job, weight: 20) - Configures discovery nodes
+5. validator-config-job (Job, weight: 30) - Configures consensus nodes
+6. member-config-job (Job, weight: 40) - Configures member nodes
+7. rpc-config-job (Job, weight: 50) - Configures RPC access nodes
+8. Node StatefulSets - Start after configurations are ready
 ```
 
-#### Network Policies
+### 2. Configuration Storage
 
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: besu-config-generator-netpol
-  namespace: besu-system
-spec:
-  podSelector:
-    matchLabels:
-      app: besu-config-generator
-  policyTypes:
-  - Ingress
-  - Egress
-  ingress:
-  - from:
-    - namespaceSelector:
-        matchLabels:
-          name: besu-system
-    ports:
-    - protocol: TCP
-      port: 8080
-  egress:
-  - to: []
-    ports:
-    - protocol: TCP
-      port: 443  # HTTPS
-    - protocol: TCP
-      port: 53   # DNS
-    - protocol: UDP
-      port: 53   # DNS
+All configurations are stored in Kubernetes ConfigMaps:
+
+```bash
+# View generated configurations
+kubectl get configmaps -n eggybyte-chain | grep besu
+
+# Examples of created ConfigMaps:
+# besu-genesis                    - Genesis block configuration
+# besu-network-topology          - Real-time network topology
+# besu-operations-history        - Complete operations audit trail
+# besu-static-nodes              - Current static-nodes.json
+# besu-bootnode-{name}-{index}   - Individual bootnode configs
+# besu-validator-{name}-{index}  - Individual validator configs
 ```
 
-## 📊 Monitoring & Observability
+### 3. Dynamic Management Verification
 
-### Prometheus Metrics
+```bash
+# Get besu-config-manager service endpoint
+BESU_CONFIG_MANAGER=$(kubectl get service eggybyte-chain-besu-config-manager -n eggybyte-chain -o jsonpath='{.spec.clusterIP}')
 
-```yaml
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: besu-config-generator
-  namespace: besu-system
-spec:
-  selector:
-    matchLabels:
-      app: besu-config-generator
-  endpoints:
-  - port: http
-    path: /metrics
-    interval: 30s
+# Port forward for local access
+kubectl port-forward service/eggybyte-chain-besu-config-manager 8080:8080 -n eggybyte-chain
+
+# Test dynamic management endpoints
+curl http://localhost:8080/health
+curl http://localhost:8080/api/v1/topology
+curl http://localhost:8080/api/v1/operations
 ```
 
-### Grafana Dashboard
+## ⚙️ Configuration Options
 
-Key metrics to monitor:
-
-- **Request Rate**: HTTP requests per second
-- **Response Time**: Request latency percentiles
-- **Error Rate**: HTTP error responses
-- **Resource Usage**: CPU and memory consumption
-- **Storage Operations**: ConfigMap create/update operations
-
-### Alerting Rules
+### Global Configuration
 
 ```yaml
-groups:
-- name: besu-config-generator
-  rules:
-  - alert: BesuConfigGeneratorDown
-    expr: up{job="besu-config-generator"} == 0
-    for: 1m
-    labels:
-      severity: critical
-    annotations:
-      summary: "Besu Config Generator is down"
-      
-  - alert: HighErrorRate
-    expr: rate(http_requests_total{status=~"5.."}[5m]) > 0.1
-    for: 2m
-    labels:
-      severity: warning
-    annotations:
-      summary: "High error rate detected"
+global:
+  namespace: "eggybyte-chain"
+  chainId: 1337                    # Unique blockchain identifier
+  consensus: "qbft"               # qbft, ibft2, or clique
+  blockPeriod: 2                  # Block time in seconds
+  epochLength: 30000              # Consensus epoch length
+  requestTimeout: 10              # Consensus request timeout
+  
+  # Zero gas network for development
+  isZeroGasNetwork: true          # Enable free transactions
+  minGasPrice: 0                  # Minimum gas price (0 for free)
+  
+  ports:
+    p2p: 30303                    # P2P communication port
+    rpc: 8545                     # HTTP RPC port
+    ws: 8546                      # WebSocket RPC port
+    metrics: 9545                 # Prometheus metrics port
 ```
 
-### Logging Configuration
+### besu-config-manager Configuration
 
 ```yaml
-spec:
-  containers:
-  - name: besu-config-generator
-    env:
-    - name: GIN_MODE
-      value: "release"
-    - name: LOG_LEVEL
-      value: "info"
-    - name: LOG_FORMAT
-      value: "json"
-```
-
-## 🔄 CI/CD Integration
-
-### GitHub Actions
-
-```yaml
-name: Deploy to Kubernetes
-on:
-  push:
-    tags:
-      - 'v*'
-
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v3
-    
-    - name: Build and Push
-      run: |
-        docker build -t eggybyte/besu-config-generator:${{ github.ref_name }} .
-        docker push eggybyte/besu-config-generator:${{ github.ref_name }}
-    
-    - name: Deploy to Kubernetes
-      run: |
-        kubectl set image deployment/besu-config-generator \
-          besu-config-generator=eggybyte/besu-config-generator:${{ github.ref_name }} \
-          -n besu-system
-```
-
-### GitLab CI
-
-```yaml
-deploy:
-  stage: deploy
-  image: kubectl:latest
-  script:
-    - kubectl apply -f k8s/
-    - kubectl set image deployment/besu-config-generator 
-        besu-config-generator=eggybyte/besu-config-generator:$CI_COMMIT_TAG
-        -n besu-system
-  only:
-    - tags
-```
-
-## 🧪 Health Checks & Testing
-
-### Health Check Configuration
-
-```yaml
-livenessProbe:
-  httpGet:
-    path: /health
+besuConfigManager:
+  enabled: true
+  name: eggybyte-chain-besu-config-manager
+  image:
+    repository: eggybyte/besu-config-manager
+    tag: "latest"
+    pullPolicy: Always
+  
+  service:
+    type: ClusterIP
     port: 8080
-  initialDelaySeconds: 30
-  periodSeconds: 10
-  timeoutSeconds: 5
-  successThreshold: 1
-  failureThreshold: 3
-
-readinessProbe:
-  httpGet:
-    path: /health
-    port: 8080
-  initialDelaySeconds: 5
-  periodSeconds: 5
-  timeoutSeconds: 3
-  successThreshold: 1
-  failureThreshold: 3
+  
+  env:
+    RUN_MODE: "kubernetes"
+    GIN_MODE: "release"
+    BESU_ENABLE_DYNAMIC_NODES: "true"
+    BESU_AUTO_RESTART_POLICY: "manual"
+    BESU_VALIDATE_NODE_NAMES: "true"
+    BESU_ENABLE_AUDIT_LOGGING: "true"
+  
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 ```
 
-### Smoke Tests
+### Node Configuration
 
-```bash
-#!/bin/bash
-# smoke-test.sh
+```yaml
+# Bootnode configuration
+bootnodes:
+  enabled: true
+  count: 2                        # Number of bootnode instances
+  image:
+    repository: hyperledger/besu
+    tag: "25.7.0"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 1Gi
+    limits:
+      cpu: 500m
+      memory: 2Gi
+  storage:
+    size: "10Gi"
 
-ENDPOINT="http://besu-config-generator.besu-system.svc.cluster.local"
+# Validator configuration
+validators:
+  enabled: true
+  count: 4                        # Number of validator nodes
+  resources:
+    requests:
+      cpu: 200m
+      memory: 1.5Gi
+    limits:
+      cpu: 1000m
+      memory: 3Gi
+  storage:
+    size: "20Gi"
 
-# Health check
-curl -f "$ENDPOINT/health" || exit 1
+# Member node configuration
+members:
+  enabled: true
+  count: 2                        # Number of member nodes
+  storage:
+    size: "15Gi"
 
-# API test
-curl -X POST "$ENDPOINT/api/v1/genesis" \
-  -H "Content-Type: application/json" \
-  -d '{"chainId": 1337, "consensus": "qbft"}' \
-  -f || exit 1
-
-echo "Smoke tests passed!"
+# RPC node configuration
+rpcNodes:
+  enabled: true
+  count: 1                        # Number of RPC nodes
+  service:
+    type: LoadBalancer            # External access
+  storage:
+    size: "25Gi"
 ```
 
-## 🔐 Backup & Recovery
+### Dynamic Node Management Configuration
 
-### ConfigMap Backup
-
-```bash
-#!/bin/bash
-# backup-configs.sh
-
-NAMESPACE="besu-system"
-BACKUP_DIR="/backup/$(date +%Y%m%d)"
-
-mkdir -p "$BACKUP_DIR"
-
-# Backup all ConfigMaps
-kubectl get configmaps -n "$NAMESPACE" -o yaml > "$BACKUP_DIR/configmaps.yaml"
-
-# Backup specific besu configurations
-kubectl get configmaps -n "$NAMESPACE" -l app=besu -o yaml > "$BACKUP_DIR/besu-configs.yaml"
+```yaml
+dynamicNodeManagement:
+  enabled: true
+  
+  # Network impact analysis
+  impactAnalysis:
+    enabled: true
+    maxDowntimeMinutes: 10
+  
+  # Operations history
+  operationsHistory:
+    enabled: true
+    maxSize: 1000
+    retentionDays: 30
+  
+  # Static nodes management
+  staticNodes:
+    autoUpdate: true
+    backup: true
+    syncInterval: 300
+  
+  # Node validation
+  validation:
+    uniqueNames: true
+    allowDuplicates: false
 ```
 
-### Disaster Recovery
+## 🚀 Production Deployment
+
+### 1. Production Values Configuration
+
+Create `production-values.yaml`:
+
+```yaml
+global:
+  namespace: "blockchain-production"
+  chainId: 8888
+  consensus: "qbft"
+  isZeroGasNetwork: false
+  minGasPrice: 1000000000
+
+besuConfigManager:
+  env:
+    GIN_MODE: "release"
+    BESU_AUTO_RESTART_POLICY: "manual"
+    BESU_ENABLE_AUDIT_LOGGING: "true"
+    BESU_OPERATIONS_RETENTION_DAYS: "90"
+
+validators:
+  count: 7
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+  storage:
+    size: "100Gi"
+    storageClass: "fast-ssd"
+
+members:
+  count: 5
+  storage:
+    size: "50Gi"
+    storageClass: "fast-ssd"
+
+rpcNodes:
+  count: 2
+  service:
+    type: LoadBalancer
+    annotations:
+      service.beta.kubernetes.io/aws-load-balancer-type: nlb
+  storage:
+    size: "100Gi"
+    storageClass: "fast-ssd"
+
+# Security configuration
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+
+# Resource limits
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false
+  runAsNonRoot: true
+  capabilities:
+    drop:
+      - ALL
+
+# Monitoring
+monitoring:
+  enabled: true
+  prometheus:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+      interval: 30s
+```
+
+### 2. Deploy Production Environment
 
 ```bash
-#!/bin/bash
-# restore-configs.sh
+# Deploy production blockchain
+helm install blockchain-prod ./helm/eggybyte-chain \
+  --namespace blockchain-production \
+  --create-namespace \
+  --values production-values.yaml \
+  --timeout 20m
 
-NAMESPACE="besu-system"
-BACKUP_FILE="$1"
+# Verify production deployment
+kubectl get all -n blockchain-production
+kubectl logs -f deployment/eggybyte-chain-besu-config-manager -n blockchain-production
+```
 
-if [ -z "$BACKUP_FILE" ]; then
-  echo "Usage: $0 <backup-file>"
-  exit 1
-fi
+### 3. Production Health Checks
 
-# Restore ConfigMaps
-kubectl apply -f "$BACKUP_FILE" -n "$NAMESPACE"
+```bash
+# Check all pods are running
+kubectl get pods -n blockchain-production
+
+# Check service endpoints
+kubectl get services -n blockchain-production
+
+# Test dynamic management
+kubectl exec deployment/eggybyte-chain-besu-config-manager -n blockchain-production -- \
+  curl -s http://localhost:8080/health
+
+# Verify network topology
+kubectl exec deployment/eggybyte-chain-besu-config-manager -n blockchain-production -- \
+  curl -s http://localhost:8080/api/v1/topology
 ```
 
 ## 🔧 Troubleshooting
 
 ### Common Issues
 
-#### 1. ConfigMap Permission Errors
-```bash
-# Check RBAC permissions
-kubectl auth can-i create configmaps --as=system:serviceaccount:besu-system:besu-config-generator
+#### 1. besu-config-manager Pod Restarts
 
-# View service account details
-kubectl describe serviceaccount besu-config-generator -n besu-system
-```
-
-#### 2. Pod Startup Issues
 ```bash
 # Check pod status
-kubectl get pods -n besu-system
-kubectl describe pod <pod-name> -n besu-system
-kubectl logs <pod-name> -n besu-system
+kubectl get pods -n eggybyte-chain | grep besu-config-manager
+
+# View pod logs
+kubectl logs deployment/eggybyte-chain-besu-config-manager -n eggybyte-chain
+
+# Check events
+kubectl get events -n eggybyte-chain --sort-by='.lastTimestamp'
+
+# Common fixes:
+# - Ensure RBAC permissions are correct
+# - Check resource limits
+# - Verify environment variables
 ```
 
-#### 3. Network Connectivity
+#### 2. Configuration Job Failures
+
 ```bash
-# Test service connectivity
-kubectl run test-pod --image=busybox --rm -it -- \
-  wget -qO- http://besu-config-generator.besu-system.svc.cluster.local/health
+# Check job status
+kubectl get jobs -n eggybyte-chain
+
+# View job logs
+kubectl logs job/genesis-generator -n eggybyte-chain
+kubectl logs job/bootnode-node-config-job -n eggybyte-chain
+
+# Common fixes:
+# - Ensure besu-config-manager service is ready
+# - Check network connectivity between pods
+# - Verify ConfigMap permissions
+```
+
+#### 3. Node Connection Issues
+
+```bash
+# Check node logs
+kubectl logs sts/eggybyte-chain-bootnode -n eggybyte-chain
+kubectl logs sts/eggybyte-chain-validator -n eggybyte-chain
+
+# Check network policies
+kubectl get networkpolicies -n eggybyte-chain
+
+# Check static nodes configuration
+kubectl get configmap besu-static-nodes -n eggybyte-chain -o yaml
 ```
 
 ### Debug Commands
 
 ```bash
 # Get all resources
-kubectl get all -n besu-system
+kubectl get all -n eggybyte-chain
 
-# View events
-kubectl get events -n besu-system --sort-by='.lastTimestamp'
+# Check ConfigMaps
+kubectl get configmaps -n eggybyte-chain | grep besu
+
+# View specific configuration
+kubectl get configmap besu-network-topology -n eggybyte-chain -o yaml
+
+# Test service connectivity
+kubectl run test-pod --image=busybox --rm -it -- \
+  wget -qO- http://eggybyte-chain-besu-config-manager.eggybyte-chain.svc.cluster.local:8080/health
 
 # Check resource usage
-kubectl top pods -n besu-system
-
-# Exec into pod for debugging
-kubectl exec -it deployment/besu-config-generator -n besu-system -- /bin/sh
+kubectl top pods -n eggybyte-chain
 ```
 
-## 📈 Scaling Considerations
+## 🚀 Dynamic Operations in Production
 
-### Horizontal Pod Autoscaler
+### Adding Nodes Dynamically
+
+```bash
+# Port forward to access API
+kubectl port-forward service/eggybyte-chain-besu-config-manager 8080:8080 -n eggybyte-chain
+
+# Add new member nodes (minimal impact)
+curl -X POST http://localhost:8080/api/v1/nodes/add \
+  -H "Content-Type: application/json" \
+  -d '{
+    "nodeType": "member",
+    "nodeName": "production-member",
+    "count": 2
+  }'
+
+# Check impact before adding validators
+curl "http://localhost:8080/api/v1/impact?nodeType=validator&operation=add"
+
+# Add validators (requires full network restart)
+curl -X POST http://localhost:8080/api/v1/nodes/add \
+  -H "Content-Type: application/json" \
+  -d '{
+    "nodeType": "validator", 
+    "nodeName": "production-validator",
+    "count": 1
+  }'
+```
+
+### Monitoring Operations
+
+```bash
+# View operations history
+curl http://localhost:8080/api/v1/operations
+
+# Check current network topology
+curl http://localhost:8080/api/v1/topology
+
+# View static nodes configuration
+curl http://localhost:8080/api/v1/static-nodes
+```
+
+## 📊 Monitoring & Observability
+
+### Prometheus Metrics
+
+Enable Prometheus monitoring:
 
 ```yaml
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: besu-config-generator-hpa
-  namespace: besu-system
-spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: besu-config-generator
-  minReplicas: 2
-  maxReplicas: 10
-  metrics:
-  - type: Resource
-    resource:
-      name: cpu
-      target:
-        type: Utilization
-        averageUtilization: 70
-  - type: Resource
-    resource:
-      name: memory
-      target:
-        type: Utilization
-        averageUtilization: 80
+monitoring:
+  enabled: true
+  prometheus:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+      interval: 30s
 ```
+
+Key metrics to monitor:
+- `besu_node_operations_total` - Total node operations
+- `besu_topology_updates_total` - Network topology changes
+- `besu_active_nodes` - Active nodes by type
+- HTTP request metrics for API usage
+
+### Grafana Dashboards
+
+Example queries for monitoring:
+- Node operation rate: `rate(besu_node_operations_total[5m])`
+- Network changes: `increase(besu_topology_updates_total[1h])`
+- Active node count: `besu_active_nodes`
+
+## 🔐 Security Best Practices
+
+### Network Security
+
+```yaml
+networkPolicy:
+  enabled: true
+  ingress:
+    enabled: true
+    rules:
+      - from:
+        - namespaceSelector:
+            matchLabels:
+              name: eggybyte-chain
+        ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    enabled: true
+    rules:
+      - to: []
+        ports:
+        - protocol: TCP
+          port: 443
+```
+
+### RBAC Configuration
+
+The chart includes minimal required permissions:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: eggybyte-chain
+rules:
+- apiGroups: [""]
+  resources: ["configmaps", "secrets"]
+  verbs: ["get", "list", "create", "update", "patch", "delete"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch"]
+```
+
+## 🔄 Backup & Recovery
+
+### ConfigMap Backup
+
+```bash
+# Backup all besu configurations
+kubectl get configmaps -n eggybyte-chain -l app=eggybyte-chain -o yaml > besu-backup.yaml
+
+# Backup specific configurations
+kubectl get configmap besu-genesis -n eggybyte-chain -o yaml > genesis-backup.yaml
+kubectl get configmap besu-network-topology -n eggybyte-chain -o yaml > topology-backup.yaml
+```
+
+### Disaster Recovery
+
+```bash
+# Restore from backup
+kubectl apply -f besu-backup.yaml -n eggybyte-chain
+
+# Restart besu-config-manager to reload
+kubectl rollout restart deployment/eggybyte-chain-besu-config-manager -n eggybyte-chain
+
+# Verify restoration
+kubectl exec deployment/eggybyte-chain-besu-config-manager -n eggybyte-chain -- \
+  curl -s http://localhost:8080/api/v1/topology
+```
+
+## 📈 Scaling Recommendations
+
+### Horizontal Scaling
+
+```yaml
+# Auto-scaling configuration
+nodeScaling:
+  autoScaling:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 10
+    targetCPUUtilization: 80
+```
+
+### Resource Planning
+
+| Component | CPU Request | Memory Request | Storage |
+|-----------|-------------|----------------|---------|
+| besu-config-manager | 100m | 128Mi | - |
+| Bootnode | 100m | 1Gi | 10Gi |
+| Validator | 200m | 1.5Gi | 20Gi |
+| Member | 100m | 1Gi | 15Gi |
+| RPC | 200m | 1.5Gi | 25Gi |
 
 ### Load Testing
 
 ```bash
-# Install hey load testing tool
-go install github.com/rakyll/hey@latest
+# Test API load
+hey -n 1000 -c 10 -m GET http://localhost:8080/api/v1/topology
 
-# Run load test
-hey -n 1000 -c 10 -m POST -H "Content-Type: application/json" \
-  -d '{"chainId": 1337, "consensus": "qbft"}' \
-  http://besu-config.yourdomain.com/api/v1/genesis
+# Test node addition load
+for i in {1..10}; do
+  curl -X POST http://localhost:8080/api/v1/nodes/add \
+    -H "Content-Type: application/json" \
+    -d "{\"nodeType\": \"member\", \"nodeName\": \"load-test-$i\", \"count\": 1}"
+done
 ```
 
-## 🔒 Security Best Practices
-
-1. **Use Read-Only Root Filesystem**: Prevents runtime modifications
-2. **Run as Non-Root User**: Reduces attack surface
-3. **Network Policies**: Restrict network traffic
-4. **Resource Limits**: Prevent resource exhaustion
-5. **Regular Updates**: Keep images and dependencies updated
-6. **Secrets Management**: Use Kubernetes secrets for sensitive data
-7. **RBAC**: Minimum required permissions
-8. **TLS Termination**: Enable HTTPS in production 
+This deployment guide provides comprehensive instructions for deploying and managing the Besu blockchain network with dynamic node management capabilities. The configuration supports both development and production environments with proper security, monitoring, and operational procedures. 

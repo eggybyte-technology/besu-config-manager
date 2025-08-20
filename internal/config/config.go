@@ -3,8 +3,12 @@ package config
 import (
 	"fmt"
 	"os"
+	"reflect"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/eggybyte-technology/besu-config-manager/internal/logger"
 )
 
 // RunMode represents the application runtime mode
@@ -28,7 +32,9 @@ type Config struct {
 	KubeConfig string  // Path to kubeconfig file
 	InCluster  bool    // Whether running inside Kubernetes cluster
 	GinMode    string  // Gin web framework mode (debug, release, test)
-
+	LogLevel   string  // Logging level (debug, info, warn, error, fatal)
+	LogFormat  string  // Logging format (text, json)
+	Logger     *logger.Logger
 	// Network configuration
 	DefaultChainID        int64  // Default chain ID for networks
 	DefaultConsensus      string // Default consensus mechanism
@@ -99,6 +105,12 @@ func LoadConfig(port, namespace, kubeconfig string) *Config {
 
 	// Set Gin mode from environment variable
 	cfg.GinMode = getEnvOrDefault("GIN_MODE", "release")
+
+	// Set log level from environment variable
+	cfg.LogLevel = getEnvOrDefault("LOG_LEVEL", "info")
+
+	// Set log format from environment variable
+	cfg.LogFormat = getEnvOrDefault("LOG_FORMAT", "text")
 
 	// Apply Gin mode to the Gin framework
 	if cfg.GinMode != "" {
@@ -192,6 +204,27 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("namespace is required for kubernetes mode")
 	}
 
+	// Validate log level
+	validLogLevels := map[string]bool{
+		"debug": true,
+		"info":  true,
+		"warn":  true,
+		"error": true,
+		"fatal": true,
+	}
+	if !validLogLevels[strings.ToLower(c.LogLevel)] {
+		return fmt.Errorf("invalid log level: %s", c.LogLevel)
+	}
+
+	// Validate log format
+	validLogFormats := map[string]bool{
+		"text": true,
+		"json": true,
+	}
+	if !validLogFormats[strings.ToLower(c.LogFormat)] {
+		return fmt.Errorf("invalid log format: %s", c.LogFormat)
+	}
+
 	// Validate consensus mechanism
 	validConsensus := map[string]bool{
 		"qbft":   true,
@@ -216,8 +249,18 @@ func (c *Config) Validate() error {
 
 // String returns a string representation of the configuration
 func (c *Config) String() string {
-	return fmt.Sprintf("Config{Port:%s, RunMode:%s, Namespace:%s, OutputDir:%s, GinMode:%s, ChainID:%d, Consensus:%s}",
-		c.Port, c.RunMode, c.Namespace, c.OutputDir, c.GinMode, c.DefaultChainID, c.DefaultConsensus)
+	var builder strings.Builder
+	v := reflect.ValueOf(*c)
+	typeOfS := v.Type()
+
+	builder.WriteString("\n")
+	for i := 0; i < v.NumField(); i++ {
+		field := typeOfS.Field(i)
+		value := v.Field(i)
+		builder.WriteString(fmt.Sprintf("  %-25s: %v", field.Name, value.Interface()))
+	}
+
+	return builder.String()
 }
 
 // GenesisConfig represents the genesis configuration
@@ -234,8 +277,8 @@ type GenesisConfig struct {
 	Difficulty        string            `json:"difficulty"`        // Genesis difficulty
 
 	// Zero gas network configuration
-	IsZeroGasNetwork bool  `json:"isZeroGasNetwork"` // Whether this is a zero gas network
-	MinGasPrice      int64 `json:"minGasPrice"`      // Minimum gas price
+	IsZeroGasNetwork *bool `json:"isZeroGasNetwork,omitempty"` // Whether this is a zero gas network
+	MinGasPrice      int64 `json:"minGasPrice"`                // Minimum gas price
 }
 
 // NodeConfig represents a besu node configuration
@@ -265,9 +308,9 @@ type NetworkInfo struct {
 	CreatedAt  time.Time      `json:"createdAt"`  // Network creation timestamp
 
 	// Network properties
-	IsZeroGasNetwork bool `json:"isZeroGasNetwork"` // Whether this is a zero gas network
-	BlockPeriod      int  `json:"blockPeriod"`      // Block time in seconds
-	EpochLength      int  `json:"epochLength"`      // Epoch length
+	IsZeroGasNetwork *bool `json:"isZeroGasNetwork"` // Whether this is a zero gas network
+	BlockPeriod      int   `json:"blockPeriod"`      // Block time in seconds
+	EpochLength      int   `json:"epochLength"`      // Epoch length
 }
 
 // ScaleRequest represents a request to scale nodes
@@ -287,7 +330,7 @@ func DefaultGenesisConfig() *GenesisConfig {
 		Alloc:            make(map[string]string),
 		GasLimit:         "0x1fffffffffffff",
 		Difficulty:       "0x1",
-		IsZeroGasNetwork: true,
+		IsZeroGasNetwork: func() *bool { b := true; return &b }(), // Default to true
 		MinGasPrice:      0,
 	}
 }

@@ -13,7 +13,7 @@ BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
 # Configuration
-PROJECT_NAME="besu-config-generator"
+PROJECT_NAME="besu-config-manager"
 VERSION=${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo "dev")}
 BUILD_TIME=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 GO_VERSION=$(go version | awk '{print $3}')
@@ -100,12 +100,10 @@ if [ "$CLEAN_FIRST" = true ]; then
 fi
 
 # Build flags with comprehensive metadata
-LDFLAGS="-w -s"
-LDFLAGS="$LDFLAGS -X 'main.Version=$VERSION'"
-LDFLAGS="$LDFLAGS -X 'main.BuildTime=$BUILD_TIME'"
-LDFLAGS="$LDFLAGS -X 'main.GoVersion=$GO_VERSION'"
-LDFLAGS="$LDFLAGS -X 'main.GitCommit=$GIT_COMMIT'"
-LDFLAGS="$LDFLAGS -X 'main.GitBranch=$GIT_BRANCH'"
+LDFLAGS="-s -w"
+LDFLAGS="$LDFLAGS -X main.Version=$VERSION"
+LDFLAGS="$LDFLAGS -X main.BuildTime=$BUILD_TIME"
+LDFLAGS="$LDFLAGS -X main.GitCommit=$GIT_COMMIT"
 
 # Build function
 build_binary() {
@@ -187,6 +185,9 @@ echo ""
 
 build_failed=false
 for platform in "${PLATFORM_ARRAY[@]}"; do
+    if [ "$platform" == "local" ]; then
+        continue
+    fi
     IFS='/' read -r goos goarch <<< "$platform"
     if ! build_binary "$goos" "$goarch"; then
         build_failed=true
@@ -239,7 +240,7 @@ else
 fi
 
 echo -e "${GREEN}Built binaries:${NC}"
-ls -la "$ARCHIVES_DIR" | grep -E '\.(exe|)$' || echo "No binaries found"
+ls -la "$ARCHIVES_DIR" | grep -vE '(\.sha256|build-info\.json|VERSION)$' || echo "No binaries found"
 
 echo ""
 echo -e "${BLUE}Checksums:${NC}"

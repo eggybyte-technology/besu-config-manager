@@ -1,4 +1,4 @@
-module github.com/eggybyte-technology/besu-config-generator
+module github.com/eggybyte-technology/besu-config-manager
 
 go 1.24.5
 

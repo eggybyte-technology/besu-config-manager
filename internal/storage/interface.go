@@ -1,23 +1,24 @@
 package storage
 
 import (
-	"github.com/eggybyte-technology/besu-config-generator/internal/config"
+	"github.com/eggybyte-technology/besu-config-manager/internal/config"
 )
 
-// Storage defines the interface for configuration storage
+// Storage defines the interface for configuration storage and node management
 type Storage interface {
-	// StoreGenesis stores the genesis configuration
+	// Basic configuration methods
 	StoreGenesis(genesis string) error
-
-	// StoreNodeConfig stores a node configuration
 	StoreNodeConfig(nodeConfig *config.NodeConfig) error
-
-	// StoreBootnodes stores the bootnode list
 	StoreBootnodes(bootnodes []string) error
-
-	// StoreNetworkInfo stores the network information
 	StoreNetworkInfo(networkInfo *config.NetworkInfo) error
-
-	// GetNetworkInfo retrieves the network information
 	GetNetworkInfo() (*config.NetworkInfo, error)
+
+	// Dynamic node management methods
+	StoreNetworkTopology(topology *config.NetworkTopology) error
+	GetNetworkTopology() (*config.NetworkTopology, error)
+	StoreNodeOperation(operation *config.NodeOperation) error
+	GetNodeOperations() ([]*config.NodeOperation, error)
+	RemoveNodeConfig(nodeType, nodeName string) error
+	UpdateStaticNodes(enodes []string) error
+	GetStaticNodes() ([]string, error)
 }

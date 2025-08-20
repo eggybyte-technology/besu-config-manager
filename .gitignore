@@ -19,6 +19,7 @@ vendor/
 
 # Archives and built binaries
 archives/
+logs/
 *.tar.gz
 *.zip
 

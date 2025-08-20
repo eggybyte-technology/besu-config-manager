@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eggybyte-technology/besu-config-generator/internal/config"
+	"github.com/eggybyte-technology/besu-config-manager/internal/config"
 )
 
 // MockStorage implements storage using in-memory simulation for debugging
@@ -17,6 +17,9 @@ type MockStorage struct {
 	nodes       map[string]*config.NodeConfig
 	bootnodes   []string
 	networkInfo *config.NetworkInfo
+	topology    *config.NetworkTopology // NEW: Network topology for dynamic management
+	operations  []*config.NodeOperation // NEW: Node operations history
+	staticNodes []string                // NEW: Static nodes list
 }
 
 // NewMockStorage creates a new mock storage instance

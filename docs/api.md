@@ -1,6 +1,6 @@
 # API Documentation
 
-Complete API reference for Besu Config Generator service.
+Complete API reference for Besu Config Manager service.
 
 ## Base URL
 
@@ -68,7 +68,7 @@ Get application and configuration information.
 **Response:**
 ```json
 {
-  "application": "besu-config-generator",
+  "application": "besu-config-manager",
   "version": "v1.0.0",
   "mode": "standalone",
   "port": "8080",
@@ -378,6 +378,211 @@ Add additional nodes to the existing network.
 }
 ```
 
+## Dynamic Node Management APIs
+
+### Add Node
+
+**POST** `/api/v1/nodes/add`
+
+Add one or more nodes to the network dynamically.
+
+#### Request Body
+```json
+{
+  "nodeType": "validator",     // Required: bootnode, validator, member, rpc
+  "nodeName": "my-validator",  // Required: Unique node name
+  "count": 3,                  // Optional: Number of nodes to add (default: 1)
+  "bootnodes": [               // Optional: Bootnode enodes for connection
+    "enode://..."
+  ]
+}
+```
+
+#### Response
+```json
+{
+  "message": "Nodes successfully added to network",
+  "addedNodes": [
+    {
+      "nodeName": "my-validator-0",
+      "nodeType": "validator",
+      "address": "0x...",
+      "enode": "enode://...",
+      "config": { /* Besu configuration */ }
+    }
+  ],
+  "operations": [
+    {
+      "type": "add",
+      "nodeType": "validator",
+      "nodeName": "my-validator-0",
+      "status": "completed",
+      "timestamp": "2025-08-20T06:22:13Z",
+      "requiredActions": [
+        "Update genesis.json with new validator set",
+        "Restart entire network"
+      ]
+    }
+  ],
+  "networkImpact": {
+    "requiresGenesisUpdate": true,
+    "requiresAllNodesRestart": true,
+    "requiresBootnodeRestart": true,
+    "requiresStaticNodesUpdate": true,
+    "recommendedActions": [...]
+  },
+  "topology": { /* Updated network topology */ }
+}
+```
+
+### Remove Node
+
+**POST** `/api/v1/nodes/remove`
+
+Remove a node from the network.
+
+#### Request Body
+```json
+{
+  "nodeType": "member",        // Required: bootnode, validator, member, rpc
+  "nodeName": "old-member"     // Required: Node name to remove
+}
+```
+
+#### Response
+```json
+{
+  "message": "Node successfully removed from network",
+  "removedNode": "old-member",
+  "operation": {
+    "type": "remove",
+    "nodeType": "member",
+    "nodeName": "old-member",
+    "status": "completed",
+    "requiredActions": [
+      "Update static-nodes.json on bootnodes",
+      "Restart bootnode nodes only"
+    ]
+  },
+  "networkImpact": { /* Impact analysis */ },
+  "topology": { /* Updated topology */ }
+}
+```
+
+### Get Network Topology
+
+**GET** `/api/v1/topology`
+
+Get the complete network topology with all nodes.
+
+#### Response
+```json
+{
+  "chainId": 9999,
+  "consensus": "qbft",
+  "totalNodes": 7,
+  "bootnodes": {
+    "bootnode-1": { /* NodeConfig */ }
+  },
+  "validators": {
+    "validator-1": { /* NodeConfig */ },
+    "validator-2": { /* NodeConfig */ }
+  },
+  "members": {
+    "member-1": { /* NodeConfig */ }
+  },
+  "rpcNodes": {
+    "rpc-1": { /* NodeConfig */ }
+  },
+  "staticNodes": [
+    "enode://...",
+    "enode://..."
+  ],
+  "bootnodeEnodes": ["enode://..."],
+  "validatorEnodes": ["enode://..."],
+  "networkStatus": "active",
+  "lastUpdated": "2025-08-20T06:22:13Z",
+  "requiredRestarts": {
+    "bootnodes": ["bootnode-1"],
+    "validators": [],
+    "members": [],
+    "rpcNodes": []
+  }
+}
+```
+
+### Get Operations History
+
+**GET** `/api/v1/operations`
+
+Get the complete history of node operations.
+
+#### Response
+```json
+{
+  "operations": [
+    {
+      "type": "add",
+      "nodeType": "validator",
+      "nodeName": "validator-1",
+      "timestamp": "2025-08-20T06:22:13Z",
+      "status": "completed",
+      "message": "Node successfully added to network",
+      "requiredActions": [...]
+    }
+  ],
+  "total": 5
+}
+```
+
+### Get Static Nodes
+
+**GET** `/api/v1/static-nodes`
+
+Get the current static-nodes.json content.
+
+#### Response
+```json
+{
+  "staticNodes": [
+    "enode://...",
+    "enode://..."
+  ],
+  "total": 7
+}
+```
+
+### Calculate Network Impact
+
+**GET** `/api/v1/impact?nodeType=validator&operation=remove`
+
+Calculate the network impact of a potential operation before executing it.
+
+#### Parameters
+- `nodeType`: bootnode, validator, member, rpc
+- `operation`: add, remove
+
+#### Response
+```json
+{
+  "nodeType": "validator",
+  "operation": "remove",
+  "networkImpact": {
+    "requiresGenesisUpdate": true,
+    "requiresAllNodesRestart": true,
+    "requiresBootnodeRestart": true,
+    "requiresStaticNodesUpdate": true,
+    "recommendedActions": [
+      "Update genesis.json with new validator set",
+      "Update static-nodes.json on all nodes",
+      "Restart entire network (validators require genesis changes)"
+    ],
+    "impactLevel": "high",
+    "estimatedDowntime": "5-10 minutes"
+  }
+}
+```
+
 ## Debug Endpoints
 
 Available only when `GIN_MODE=debug`.
@@ -421,6 +626,7 @@ View storage backend information.
 | 200 | Success |
 | 400 | Bad Request - Invalid input |
 | 404 | Not Found - Endpoint not available |
+| 409 | Conflict - Node already exists or validation failed |
 | 500 | Internal Server Error |
 
 ## Rate Limiting
@@ -462,6 +668,56 @@ curl -X POST http://localhost:8080/api/v1/validator-config \
 curl http://localhost:8080/api/v1/network-info
 ```
 
+### Dynamic Node Management Examples
+
+#### 1. Adding a New Validator
+
+```bash
+curl -X POST http://localhost:8080/api/v1/nodes/add \
+  -H "Content-Type: application/json" \
+  -d '{
+    "nodeType": "validator",
+    "nodeName": "new-validator",
+    "count": 1
+  }'
+```
+
+**Impact**: Requires updating genesis.json and restarting all nodes.
+
+#### 2. Adding Multiple Members
+
+```bash
+curl -X POST http://localhost:8080/api/v1/nodes/add \
+  -H "Content-Type: application/json" \
+  -d '{
+    "nodeType": "member",
+    "nodeName": "member-batch",
+    "count": 3
+  }'
+```
+
+**Impact**: Only requires updating static-nodes.json and restarting bootnodes.
+
+#### 3. Removing an RPC Node
+
+```bash
+curl -X POST http://localhost:8080/api/v1/nodes/remove \
+  -H "Content-Type: application/json" \
+  -d '{
+    "nodeType": "rpc",
+    "nodeName": "old-rpc"
+  }'
+```
+
+**Impact**: Only requires updating static-nodes.json and restarting bootnodes.
+
+#### 4. Network Impact Analysis
+
+```bash
+# Check impact before making changes
+curl "http://localhost:8080/api/v1/impact?nodeType=validator&operation=add"
+```
+
 ### Error Handling Example
 
 ```bash
@@ -478,4 +734,30 @@ curl -X POST http://localhost:8080/api/v1/genesis \
   "error": "unsupported consensus mechanism: invalid (supported: qbft, ibft2, clique)",
   "timestamp": "2024-01-01T00:00:00Z"
 }
-``` 
+```
+
+## Node Types & Impact Matrix
+
+| Node Type | Add Impact | Remove Impact | Restart Requirements |
+|-----------|------------|---------------|---------------------|
+| **Bootnode** | Bootnode restart required | Bootnode restart required | Update static-nodes.json, restart bootnodes |
+| **Validator** | All nodes restart required | All nodes restart required | Update genesis.json + static-nodes.json, restart all |
+| **Member** | Bootnode restart required | Bootnode restart required | Update static-nodes.json, restart bootnodes only |
+| **RPC** | Bootnode restart required | Bootnode restart required | Update static-nodes.json, restart bootnodes only |
+
+## Best Practices
+
+### 1. Member/RPC Node Changes (Minimal Impact)
+- ✅ Can be done during business hours
+- ✅ Only affects bootnode restart (~30 seconds)
+- ✅ No genesis changes required
+
+### 2. Validator Changes (High Impact)
+- ⚠️ Should be planned during maintenance windows
+- ⚠️ Requires full network restart
+- ⚠️ Updates genesis.json
+
+### 3. Bootnode Changes (Medium Impact)
+- ⚠️ Affects network discovery
+- ⚠️ Requires bootnode restart
+- ⚠️ Plan during low-traffic periods 
