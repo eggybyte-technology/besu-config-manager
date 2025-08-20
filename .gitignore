@@ -77,6 +77,7 @@ node_modules/
 .docker/
 local-output/
 local-data/
+docker-output/
 
 # Kubernetes secrets and configs (if generated locally)
 *.pem
